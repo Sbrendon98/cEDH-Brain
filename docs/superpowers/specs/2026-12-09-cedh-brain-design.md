@@ -329,3 +329,35 @@ Riskiest data first. Each step is finished and checked before the next.
 - Held-out check or false-discovery limit for correlations: chosen when step 7 is reached.
 - Whether TopDeck.gg's "EDH" format yields competitive events: answered at step 3.
 - Which fields survive a Moxfield or Archidekt text export: answered at step 1's export tests and step 4.
+
+## 15. Approved requirements and implementation defaults
+
+Approved by the owner and not to be changed without asking:
+
+- Discreet use of external sites: documented sources, sparse read-only requests, no login-gated or quota-limited feature by automation, no calls to cedh.io internals.
+- Import by Moxfield link, Archidekt link, EDHTop16 link and pasted text.
+- One local Python library shared by the page, the chat skill and the agents.
+- An interactive local page on which the owner edits the deck, plus visuals in the omp chat.
+- Only the owner's deck is editable; a comparison deck is read-only until copied.
+- Every agent suggestion stays pending until the owner applies or dismisses it.
+- Two agents: judge and deck builder. No politics persona.
+- Two-deck comparison, with the second deck from a pasted link or from top-cut lists, including a mock primer for the other deck.
+- TopDeck.gg as the live tournament source with all field statistics computed locally; EDHTop16 as saved snapshots used only to cross-check.
+- Card ratings (Strong, Average, Sub-optimal), four insight groups and correlations within one commander.
+- Every number labelled exact or estimate, with sample sizes.
+- Early live check of the tournament data before ratings and correlations are built.
+- ub-mode as the development discipline.
+- A local repository only, with no remote and nothing pushed.
+
+Implementation defaults, chosen by the builder and open to change when good practice calls for it:
+
+- The library language is Python.
+- The page is plain HTML and JavaScript without a framework.
+- How the local server is built.
+- The storage layout under `data/`.
+- Where secrets are kept, as long as it is outside the repository.
+- The formulas' exact details (shrinking, minimum samples, thresholds), subject to section 14.
+- How the false-finding check is carried out, subject to section 14.
+- File and module names.
+- The new measures chosen for the first build (opening-hand odds, early color access, interaction counts).
+- The saved cedh.io page is kept on disk as a layout reference and not tracked by git.
