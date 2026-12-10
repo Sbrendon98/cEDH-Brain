@@ -9,7 +9,17 @@ from cedh_brain.deck import Deck
 
 COMMANDER_COUNT = 100
 _ANY_NUMBER = "a deck can have any number of cards named"
-_PAIRING_KEYWORDS = ("Partner", "Friends forever", "Doctor's companion")
+_UP_TO = re.compile(r"a deck can have up to (\w+) cards named", re.IGNORECASE)
+_NUMBER_WORDS = {
+    word: value
+    for value, word in enumerate(
+        "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split()
+    )
+}
+_PARTNER_KEYWORDS = ("Friends forever", "Doctor's companion")
+_PLAIN_PARTNER = re.compile(r"^Partner\b(?! with)", re.IGNORECASE | re.MULTILINE)
+_CHOOSE_BACKGROUND = re.compile(r"^Choose a Background\b", re.IGNORECASE | re.MULTILINE)
+_NAMED_PARTNER = re.compile(r"^Partner with (.+?)(?: \(.*\))?$", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -21,30 +31,46 @@ class LegalityWarning:
 
 def allowed_copies(card: CardData) -> int | None:
     """None means any number of copies is allowed."""
-    if _ANY_NUMBER in card.oracle_text.lower() or "Basic" in card.type_line:
+    if _ANY_NUMBER in card.oracle_text.lower():
+        return None
+    up_to = _UP_TO.search(card.oracle_text)
+    if up_to:
+        word = up_to.group(1).lower()
+        return int(word) if word.isdigit() else _NUMBER_WORDS.get(word, 1)
+    if "Basic" in card.type_line:
         return None
     return 1
 
 
-def _has_line_starting_with(card: CardData, keyword: str) -> bool:
-    return re.search(rf"(?m)^{keyword}\b", card.oracle_text) is not None
+def _has_keyword_line(card: CardData, keyword: str) -> bool:
+    return re.search(rf"^{re.escape(keyword)}\b", card.oracle_text, re.IGNORECASE | re.MULTILINE) is not None
 
 
 def is_commander(card: CardData) -> bool:
-    """A legendary creature, or a background played as a second commander."""
+    """A legendary creature, a background, or a card that says it can command."""
     if "Legendary" in card.type_line and "Creature" in card.type_line:
         return True
-    return "Background" in card.type_line
+    if "Background" in card.type_line:
+        return True
+    return "can be your commander" in card.oracle_text.lower()
 
 
-def _has_keyword_line(card: CardData, keyword: str) -> bool:
-    return re.search(rf"(?m)^{re.escape(keyword)}$", card.oracle_text) is not None
+def _has_choose_background(card: CardData) -> bool:
+    return _CHOOSE_BACKGROUND.search(card.oracle_text) is not None
 
 
 def _names_partner(card: CardData, other_name: str) -> bool:
     """True when the card reads 'Partner with <other_name>'."""
-    match = re.search(r"(?m)^Partner with (.+?)(?: \(.*\))?$", card.oracle_text)
+    match = _NAMED_PARTNER.search(card.oracle_text)
     return match is not None and match.group(1).strip().lower() == other_name.lower()
+
+
+def _share_partner_keyword(first: CardData, second: CardData) -> bool:
+    """True when both cards carry the same pairing keyword."""
+    for keyword in _PARTNER_KEYWORDS:
+        if _has_keyword_line(first, keyword) and _has_keyword_line(second, keyword):
+            return True
+    return _PLAIN_PARTNER.search(first.oracle_text) is not None and _PLAIN_PARTNER.search(second.oracle_text) is not None
 
 
 def _can_pair(first: CardData, second: CardData) -> bool:
@@ -52,22 +78,22 @@ def _can_pair(first: CardData, second: CardData) -> bool:
     second_is_background = "Background" in second.type_line
     if first_is_background or second_is_background:
         other = second if first_is_background else first
-        return _has_line_starting_with(other, "Choose a background")
-    for keyword in _PAIRING_KEYWORDS:
-        if _has_keyword_line(first, keyword) and _has_keyword_line(second, keyword):
-            return True
+        return _has_choose_background(other)
+    if _share_partner_keyword(first, second):
+        return True
     return _names_partner(first, second.name) or _names_partner(second, first.name)
 
 
-def _card_warnings(entry, card: CardData | None, commander_colors: frozenset[str]) -> list[LegalityWarning]:
+def _card_warnings(entry, card: CardData | None, commander_colors: frozenset[str] | None) -> list[LegalityWarning]:
     if card is None:
         return [LegalityWarning("unknown_card", entry.name, "This card is not in Scryfall, so it cannot be checked.")]
     warnings = []
     if card.legalities.get("commander") == "banned":
         warnings.append(LegalityWarning("banned", entry.name, "Banned in Commander."))
-    outside = set(card.color_identity) - commander_colors
-    if outside:
-        warnings.append(LegalityWarning("color_identity", entry.name, f"Outside the commanders' colors: {''.join(sorted(outside))}."))
+    if commander_colors is not None:
+        outside = set(card.color_identity) - commander_colors
+        if outside:
+            warnings.append(LegalityWarning("color_identity", entry.name, f"Outside the commanders' colors: {''.join(sorted(outside))}."))
     return warnings
 
 
@@ -75,8 +101,9 @@ def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
     known = {entry.name: store.get(entry.name) for entry in deck.all_entries()}
     counts = deck.quantities()
     commanders = [known[name] for name in (entry.name for entry in deck.commanders)]
-    commander_colors: frozenset[str] = frozenset(
-        color for card in commanders if card for color in card.color_identity
+    all_commanders_known = bool(deck.commanders) and all(card is not None for card in commanders)
+    commander_colors: frozenset[str] | None = (
+        frozenset(color for card in commanders for color in card.color_identity) if all_commanders_known else None
     )
     warnings: list[LegalityWarning] = []
     for entry in deck.all_entries():

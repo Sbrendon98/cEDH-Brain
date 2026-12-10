@@ -89,3 +89,18 @@ def test_a_refused_request_is_not_hidden(cache_dir):
     fetch = SavedResponses([("cards/named", 500)])
     with pytest.raises(urllib.error.HTTPError):
         CardStore(cache_dir, fetch).get("Sol Ring")
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "scryfall"
+
+
+def test_a_double_faced_card_keeps_both_faces():
+    data = json.loads((FIXTURES / "esika-god-of-the-tree.json").read_text())
+    card = CardData.from_scryfall(data)
+    first, second = data["card_faces"]
+    assert card.name == "Esika, God of the Tree // The Prismatic Bridge"
+    assert card.type_line == "Legendary Creature — God // Legendary Enchantment"
+    assert card.mana_cost == first["mana_cost"]
+    assert card.oracle_text == first["oracle_text"] + "\n" + second["oracle_text"]
+    assert card.image_uri == first["image_uris"]["normal"]
+    assert card.color_identity == ("B", "G", "R", "U", "W")

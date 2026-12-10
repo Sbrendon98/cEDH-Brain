@@ -12,7 +12,7 @@ class CardEntry:
     board: str
     printing: str | None = None
     set_code: str | None = None
-    tags: tuple[str, ...] = ()
+    tags: tuple[str, ...] | None = ()
 
 
 @dataclass(frozen=True)

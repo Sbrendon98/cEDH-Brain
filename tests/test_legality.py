@@ -1,6 +1,15 @@
+import json
+from pathlib import Path
+
 from cedh_brain.cards.store import CardData
 from cedh_brain.deck import CardEntry, Deck
 from cedh_brain.legality import legality_warnings
+
+FIXTURES = Path(__file__).parent / "fixtures" / "scryfall"
+
+
+def saved_card(slug):
+    return CardData.from_scryfall(json.loads((FIXTURES / f"{slug}.json").read_text()))
 
 
 def card(name, identity=("G",), type_line="Creature — Elf Druid", oracle_text="", commander_legal="legal"):
@@ -27,6 +36,10 @@ class SavedCards:
 KINNAN = card("Kinnan, Bonder Prodigy", ("G", "U"), "Legendary Creature — Human Artificer")
 FOREST = card("Forest", (), "Basic Land — Forest")
 ELF = card("Llanowar Elves")
+THRASIOS = saved_card("thrasios-triton-hero")
+WILSON = saved_card("wilson-refined-grizzly")
+FOLK_HERO = saved_card("folk-hero")
+SEVEN_DWARVES = saved_card("seven-dwarves")
 
 
 def deck(cards, commanders=(("Kinnan, Bonder Prodigy", KINNAN),)):
@@ -63,6 +76,16 @@ def test_two_copies_of_an_ordinary_card_is_a_copies_warning():
     assert "copies" in kinds(warnings)
 
 
+def test_seven_dwarves_allows_seven_copies():
+    warnings = legality_warnings(deck([("Seven Dwarves", 7)]), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Seven Dwarves": SEVEN_DWARVES}))
+    assert "copies" not in kinds(warnings)
+
+
+def test_eight_dwarves_is_a_copies_warning():
+    warnings = legality_warnings(deck([("Seven Dwarves", 8)]), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Seven Dwarves": SEVEN_DWARVES}))
+    assert "copies" in kinds(warnings)
+
+
 def test_a_card_outside_the_commanders_colors_is_warned():
     rats = card("Relentless Rats", ("B",), "Creature — Rat")
     warnings = legality_warnings(deck([("Relentless Rats", 1)]), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Relentless Rats": rats}))
@@ -72,6 +95,19 @@ def test_a_card_outside_the_commanders_colors_is_warned():
 def test_an_unknown_card_is_warned_and_does_not_stop_the_other_checks():
     warnings = legality_warnings(deck([("Made Up Card", 1), ("Llanowar Elves", 2)]), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Llanowar Elves": ELF}))
     assert kinds(warnings) == ["card_total", "copies", "unknown_card"]
+
+
+def test_an_unknown_commander_does_not_produce_color_identity_warnings():
+    rats = card("Relentless Rats", ("B",), "Creature — Rat")
+    warnings = legality_warnings(deck([("Relentless Rats", 1)], commanders=(("Off-List Commander", None),)), SavedCards({"Relentless Rats": rats}))
+    assert "unknown_card" in kinds(warnings)
+    assert "color_identity" not in kinds(warnings)
+
+
+def test_a_deck_with_no_commanders_does_not_produce_color_identity_warnings():
+    rats = card("Relentless Rats", ("B",), "Creature — Rat")
+    warnings = legality_warnings(deck([("Relentless Rats", 1)], commanders=()), SavedCards({"Relentless Rats": rats}))
+    assert "color_identity" not in kinds(warnings)
 
 
 def test_a_banned_card_is_warned():
@@ -85,29 +121,30 @@ def test_a_non_legendary_creature_cannot_command():
     assert "commander" in kinds(warnings)
 
 
+def test_a_card_that_says_can_be_your_commander_is_accepted():
+    teferi = card("Teferi, Temporal Archmage", ("U",), "Legendary Planeswalker — Teferi", "Teferi, Temporal Archmage can be your commander.")
+    warnings = legality_warnings(deck([], commanders=(("Teferi, Temporal Archmage", teferi),)), SavedCards({"Teferi, Temporal Archmage": teferi}))
+    assert "commander" not in kinds(warnings)
+
+
 def test_two_commanders_without_a_pairing_rule_are_warned():
-    thrasios = card("Thrasios, Triton Hero", ("G", "U"), "Legendary Creature — Merfolk Wizard", "{4}: Scry 1, then draw a card.")
-    warnings = legality_warnings(deck([], commanders=(("Kinnan, Bonder Prodigy", KINNAN), ("Thrasios, Triton Hero", thrasios))), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Thrasios, Triton Hero": thrasios}))
+    warnings = legality_warnings(deck([], commanders=(("Kinnan, Bonder Prodigy", KINNAN), ("Thrasios, Triton Hero", THRASIOS))), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Thrasios, Triton Hero": THRASIOS}))
     assert "pairing" in kinds(warnings)
 
 
 def test_two_partner_commanders_pair():
-    a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Partner")
-    b = card("Commander B", ("U",), "Legendary Creature — Human Wizard", "Partner")
-    warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Commander B", b))), SavedCards({"Commander A": a, "Commander B": b}))
+    vial_smasher = card("Vial Smasher the Fierce", ("B", "R"), "Legendary Creature — Goblin Berserker", "Partner (You can have two commanders if both have partner.)")
+    warnings = legality_warnings(deck([], commanders=(("Thrasios, Triton Hero", THRASIOS), ("Vial Smasher the Fierce", vial_smasher))), SavedCards({"Thrasios, Triton Hero": THRASIOS, "Vial Smasher the Fierce": vial_smasher}))
     assert "pairing" not in kinds(warnings)
 
 
 def test_a_commander_and_a_background_pair_with_no_commander_warning():
-    a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Choose a background")
-    background = card("Folk Hero", ("G",), "Enchantment — Background", "Background")
-    warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Folk Hero", background))), SavedCards({"Commander A": a, "Folk Hero": background}))
+    warnings = legality_warnings(deck([], commanders=(("Wilson, Refined Grizzly", WILSON), ("Folk Hero", FOLK_HERO))), SavedCards({"Wilson, Refined Grizzly": WILSON, "Folk Hero": FOLK_HERO}))
     assert [kind for kind in kinds(warnings) if kind in ("commander", "pairing")] == []
 
 
 def test_a_background_cannot_command_alone():
-    background = card("Folk Hero", ("G",), "Enchantment — Background", "Background")
-    warnings = legality_warnings(deck([], commanders=(("Folk Hero", background),)), SavedCards({"Folk Hero": background}))
+    warnings = legality_warnings(deck([], commanders=(("Folk Hero", FOLK_HERO),)), SavedCards({"Folk Hero": FOLK_HERO}))
     assert "commander" in kinds(warnings)
 
 

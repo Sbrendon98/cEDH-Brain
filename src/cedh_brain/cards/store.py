@@ -32,15 +32,24 @@ class CardData:
 
     @classmethod
     def from_scryfall(cls, data: dict) -> "CardData":
+        faces = data.get("card_faces") or ()
+        if faces:
+            mana_cost = faces[0].get("mana_cost") or ""
+            oracle_text = "\n".join(face.get("oracle_text") or "" for face in faces)
+            image_uri = (faces[0].get("image_uris") or {}).get("normal")
+        else:
+            mana_cost = data.get("mana_cost") or ""
+            oracle_text = data.get("oracle_text") or ""
+            image_uri = (data.get("image_uris") or {}).get("normal")
         return cls(
             name=data["name"],
-            mana_cost=data.get("mana_cost", ""),
+            mana_cost=mana_cost,
             cmc=data.get("cmc", 0),
             type_line=data.get("type_line", ""),
-            oracle_text=data.get("oracle_text", ""),
+            oracle_text=oracle_text,
             color_identity=tuple(data.get("color_identity", ())),
             legalities=dict(data.get("legalities", {})),
-            image_uri=(data.get("image_uris") or {}).get("normal"),
+            image_uri=image_uri,
         )
 
 

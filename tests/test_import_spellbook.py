@@ -38,7 +38,7 @@ def test_imports_cards_and_commander_from_a_saved_response():
 
 def test_fields_the_route_does_not_supply_are_none():
     deck = import_deck_url("https://moxfield.com/decks/abc", SavedResponse(spellbook_deck()))
-    assert all(card.set_code is None and card.printing is None and card.tags == () for card in deck.cards)
+    assert all(card.set_code is None and card.printing is None and card.tags is None for card in deck.cards)
 
 
 def test_the_request_names_the_tool_and_passes_the_link():
@@ -53,6 +53,31 @@ def test_the_request_names_the_tool_and_passes_the_link():
 def test_a_refused_link_raises_an_error_naming_the_link():
     with pytest.raises(ImportFailed, match="moxfield.com/decks/private"):
         import_deck_url("https://moxfield.com/decks/private", SavedResponse({"detail": "Decklist not available"}, status=400))
+
+
+def returning(payload):
+    def fetch(url, headers, body=None):
+        return payload
+
+    return fetch
+
+
+def test_a_body_that_is_not_json_raises():
+    with pytest.raises(ImportFailed):
+        import_deck_url("https://moxfield.com/decks/html", returning(b"<html>Not a deck</html>"))
+
+
+def test_a_body_missing_main_raises():
+    with pytest.raises(ImportFailed):
+        import_deck_url("https://moxfield.com/decks/partial", SavedResponse({"commanders": []}))
+
+
+def test_an_offline_site_raises_an_error_naming_the_link():
+    def offline(url, headers, body=None):
+        raise urllib.error.URLError("temporary failure in name resolution")
+
+    with pytest.raises(ImportFailed, match="moxfield.com/decks/offline"):
+        import_deck_url("https://moxfield.com/decks/offline", offline)
 
 
 def test_partners_keep_their_order():
