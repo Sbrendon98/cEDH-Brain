@@ -351,7 +351,6 @@ Approved by the owner and not to be changed without asking:
 
 Implementation defaults, chosen by the builder and open to change when good practice calls for it:
 
-- The library language is Python.
 - The page is plain HTML and JavaScript without a framework.
 - How the local server is built.
 - The storage layout under `data/`.
