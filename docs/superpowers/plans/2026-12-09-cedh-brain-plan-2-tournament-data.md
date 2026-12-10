@@ -1035,6 +1035,26 @@ def test_a_cut_that_was_not_reported_is_unknown_not_a_miss(tmp_path):
     assert conversion_score(stats) is None
 ```
 
+```python
+def test_conversion_rate_leaves_unknown_cuts_out_of_its_denominator(tmp_path):
+    stats = EntryStats(entries=4, wins=0, draws=0, losses=0, top_cuts=1, expected_top_cuts=1.0, cut_unknown=2)
+    assert conversion_rate(stats) == 0.5
+    assert conversion_rate(EntryStats(2, 0, 0, 0, 0, 0.0, 2)) is None
+
+
+def test_selection_gap_leaves_out_tournaments_with_an_unknown_cut(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    unreported = Tournament("t1", "Cup", 1_700_000_000, 4, (standing("a", KINNAN),), frozenset(), cut_known=False)
+    reported = Tournament("t2", "Cup", 1_700_000_100, 4, (standing("b", KINNAN, 1, 0, 0),), frozenset({"b"}))
+    snapshot.merge([unreported, reported])
+    assert selection_gap(snapshot) == {
+        "covered win rate": 1.0,
+        "all entries win rate": 1.0,
+        "covered conversion": 1.0,
+        "all entries conversion": 1.0,
+    }
+```
+
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `uv run --with pytest pytest tests/test_snapshot.py tests/test_fieldstats.py`
@@ -1104,6 +1124,16 @@ In `src/cedh_brain/fieldstats.py`:
 
 Use `known` instead of `pairs` for `expected_top_cuts` and for `top_cuts`, and add `cut_unknown=len(pairs) - len(known)` to the returned `EntryStats`. `EntryStats` gains a last field `cut_unknown: int = 0`.
 
+Unknown cuts stay out of the rates too. Change `conversion_rate` to divide by `stats.entries - stats.cut_unknown` and return `None` when that is 0:
+
+```python
+def conversion_rate(stats: EntryStats) -> float | None:
+    known = stats.entries - stats.cut_unknown
+    return stats.top_cuts / known if known else None
+```
+
+In `selection_gap`, use only tournaments with `cut_known` true, so an unreported cut is not counted as a miss there either.
+
 In `scripts/topdeck_fetch.py`, add `"coverage share"` to the returned summary with the value `coverage(snapshot)["share"]` and import `coverage`.
 
 In `scripts/topdeck_compare.py`, print these two lines after the `snapshot:` line (import `coverage` and `selection_gap`):
@@ -1116,13 +1146,13 @@ In `scripts/topdeck_compare.py`, print these two lines after the `snapshot:` lin
 - [ ] **Step 4: Run the whole suite**
 
 Run: `uv run --with pytest pytest`
-Expected: PASS, `90 passed`
+Expected: PASS, `92 passed`
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/cedh_brain/snapshot.py src/cedh_brain/fieldstats.py scripts/topdeck_fetch.py scripts/topdeck_compare.py tests/test_snapshot.py tests/test_fieldstats.py
-git commit -m "Report deck coverage and the gap between covered and all entries, and write commander names in one form. Proven by six tests."
+git commit -m "Report deck coverage and the gap between covered and all entries, and write commander names in one form. Proven by eight tests."
 ```
 
 ### Task 6: Quality gates and the one-year download
@@ -1183,3 +1213,5 @@ Add a section "Plan 2 live download" to `docs/recon/2026-12-09-source-recon.md` 
 git add docs/recon/2026-12-09-source-recon.md
 git commit -m "Record the one-year tournament download and its check against a saved page."
 ```
+
+Manual commands from plan 2 onward start in the project folder on `master`: `cd /Users/xem/Coding/REA-Project/cEDH`.
