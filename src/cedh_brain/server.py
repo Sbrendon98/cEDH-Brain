@@ -98,10 +98,10 @@ document.getElementById("form").onsubmit = e => {
       const dl = document.createElement("dl");
       addRow(dl, "Entries", num(d.entries), num(d.entries) + " entries", "exact");
       addRow(dl, "Win rate", pct(d["win rate"]), num(d.games) + " games", "estimate");
-      addRow(dl, "Top cuts", num(d["top cuts"]), num(d.entries) + " entries", "exact");
-      addRow(dl, "Conversion rate", pct(d["conversion rate"]), num(d["known cuts"]) + " entries with a known cut", "estimate");
-      addRow(dl, "Conversion score", d["conversion score"] === null ? "n/a" : d["conversion score"].toFixed(1), num(d["expected top cuts"]) + " expected top cuts", "estimate");
-      addRow(dl, "Meta share", pct(d["meta share"]), num(d["all entries"]) + " entries", "estimate");
+      addRow(dl, "Top cuts", num(d["top cuts"]), num(d["known cuts"]) + " entries in tournaments with a known top cut", "exact");
+      addRow(dl, "Conversion rate", pct(d["conversion rate"]), num(d["known cuts"]) + " entries in tournaments with a known top cut", "estimate");
+      addRow(dl, "Conversion score", d["conversion score"] === null ? "n/a" : d["conversion score"].toFixed(1), num(d["known cuts"]) + " entries in tournaments with a known top cut", "estimate");
+      addRow(dl, "Meta share", pct(d["meta share"]), num(d["all entries"]) + " entries with a deck", "estimate");
       resultEl.append(dl);
 
       const table = document.createElement("table");

@@ -12,13 +12,14 @@ from cedh_brain.fieldstats import (
     conversion_rate,
     conversion_score,
     coverage,
+    deck_entries,
     entry_stats,
     is_reliable,
     meta_share,
     selection_gap,
     win_rate,
 )
-from cedh_brain.snapshot import Snapshot, is_complete
+from cedh_brain.snapshot import Snapshot, front_face, is_complete
 
 ATTRIBUTION = "Data provided by TopDeck.gg"
 
@@ -27,7 +28,7 @@ def _rate(value: float | None) -> float | None:
     return None if value is None else round(100 * value, 1)
 
 
-def _gap_with_samples(snapshot: Snapshot) -> dict | None:
+def gap_with_samples(snapshot: Snapshot) -> dict | None:
     gap = selection_gap(snapshot)
     if gap is None:
         return None
@@ -49,11 +50,12 @@ def summary_data(snapshot: Snapshot) -> dict:
         "tournaments": len(snapshot.tournaments()),
         "span": snapshot.span(),
         "coverage": deck_coverage,
-        "selection gap": _gap_with_samples(snapshot),
+        "selection gap": gap_with_samples(snapshot),
     }
 
 
 def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict | None:
+    commander = front_face(commander)
     pairs = commander_entries(snapshot, commander)
     stats = entry_stats(pairs)
     if stats is None:
@@ -66,7 +68,7 @@ def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict 
         {"name": name, "with": count, "of": len(complete)}
         for name, count in counts.most_common(limit)
     ]
-    all_entries = sum(len(tournament.standings) for tournament in snapshot.tournaments())
+    all_entries = len(deck_entries(snapshot))
     score = conversion_score(stats)
     return {
         "commander": commander,
@@ -76,7 +78,7 @@ def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict 
         "games": stats.wins + stats.draws + stats.losses,
         "top cuts": stats.top_cuts,
         "conversion rate": _rate(conversion_rate(stats)),
-        "known cuts": stats.entries - stats.cut_unknown,
+        "known cuts": stats.known_cut_entries,
         "conversion score": None if score is None else round(score, 1),
         "expected top cuts": round(stats.expected_top_cuts, 1),
         "meta share": _rate(meta_share(snapshot, commander)),

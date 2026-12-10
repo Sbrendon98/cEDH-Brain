@@ -45,3 +45,30 @@ def test_compare_says_not_comparable_when_the_snapshot_is_shorter(tmp_path):
     with redirect_stdout(out):
         topdeck_compare.report(path, KINNAN, reference_entries=3273, reference_days=180)
     assert "not comparable" in out.getvalue()
+
+
+def test_compare_labels_every_number_with_its_sample(tmp_path):
+    standings = tuple(
+        Standing(f"p{i}", f"p{i}", 2, 1, 1, (KINNAN,), (("Forest", "0c", 99),)) for i in range(30)
+    )
+    path = saved(tmp_path, [Tournament("t1", "Cup", 1_700_000_000, 4, standings, frozenset({"p0"}))])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(path, KINNAN)
+    text = out.getvalue()
+    assert "2023-11-14" in text
+    assert "entries, exact" in text
+    assert "games, estimate" in text
+    assert "entries with a deck, estimate" in text
+    assert "entries in tournaments with a known top cut, estimate" in text
+    assert "covered entries, estimate" in text
+    assert "entries with a known cut, estimate" in text
+
+
+def test_compare_says_no_tournaments_for_an_empty_snapshot(tmp_path):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(tmp_path / "missing.jsonl.gz", KINNAN)
+    text = out.getvalue()
+    assert "no tournaments" in text
+    assert "0 to 0" not in text

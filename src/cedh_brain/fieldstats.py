@@ -2,12 +2,14 @@
 
 Formulas, stated once:
 - an entry is one player's standings row in one tournament;
-- win rate = wins / (wins + draws + losses), so draws count in the denominator;
-- conversion rate = top cuts / entries with a known cut, where a top cut is the player appearing in a "Top N" round;
+- win rate = wins / (wins + draws + losses), so draws count in the denominator, and entries
+  whose result record is unknown add no games;
+- conversion rate = top cuts / entries in tournaments with a known top cut, where a top cut is
+  the player appearing in a "Top N" round;
 - conversion score = 100 * top cuts / expected top cuts, where each entry in a tournament with a
   cut adds top_cut_size / field_size to the expected count;
 - play rate = entries running the card / entries with a complete 100-card deck;
-- meta share = entries running the commander / all entries.
+- meta share = entries running the commander / entries with a submitted deck.
 """
 from __future__ import annotations
 
@@ -27,6 +29,7 @@ class EntryStats:
     losses: int
     top_cuts: int
     expected_top_cuts: float
+    known_cut_entries: int = 0
     cut_unknown: int = 0
 
 
@@ -39,23 +42,32 @@ def commander_entries(snapshot: Snapshot, commander: str) -> list[tuple[Tourname
     ]
 
 
+def deck_entries(snapshot: Snapshot) -> list[Standing]:
+    return [standing for tournament in snapshot.tournaments() for standing in tournament.standings if standing.commanders]
+
+
+def _has_record(standing: Standing) -> bool:
+    return standing.wins is not None and standing.draws is not None and standing.losses is not None
+
+
 def entry_stats(pairs: Iterable[tuple[Tournament, Standing]]) -> EntryStats | None:
     pairs = list(pairs)
     if not pairs:
         return None
-    known = [pair for pair in pairs if pair[0].cut_known]
+    with_a_cut = [pair for pair in pairs if pair[0].top_cut]
+    known = [pair for pair in with_a_cut if pair[0].cut_known]
+    recorded = [standing for _, standing in pairs if _has_record(standing)]
     expected = sum(
-        tournament.top_cut / len(tournament.standings)
-        for tournament, _ in known
-        if tournament.top_cut and tournament.standings
+        tournament.top_cut / len(tournament.standings) for tournament, _ in known if tournament.standings
     )
     return EntryStats(
         entries=len(pairs),
-        wins=sum(standing.wins for _, standing in pairs),
-        draws=sum(standing.draws for _, standing in pairs),
-        losses=sum(standing.losses for _, standing in pairs),
+        wins=sum(standing.wins for standing in recorded),
+        draws=sum(standing.draws for standing in recorded),
+        losses=sum(standing.losses for standing in recorded),
         top_cuts=sum(1 for tournament, standing in known if standing.player_id in tournament.cut_player_ids),
-        cut_unknown=len(pairs) - len(known),
+        known_cut_entries=len(known),
+        cut_unknown=len(with_a_cut) - len(known),
         expected_top_cuts=expected,
     )
 
@@ -66,8 +78,7 @@ def win_rate(stats: EntryStats) -> float | None:
 
 
 def conversion_rate(stats: EntryStats) -> float | None:
-    known = stats.entries - stats.cut_unknown
-    return stats.top_cuts / known if known else None
+    return stats.top_cuts / stats.known_cut_entries if stats.known_cut_entries else None
 
 
 def conversion_score(stats: EntryStats) -> float | None:
@@ -81,9 +92,10 @@ def coverage(snapshot: Snapshot) -> dict:
 
 
 def _cut_rates(pairs: list[tuple[Tournament, Standing]]) -> dict:
-    games = sum(s.wins + s.draws + s.losses for _, s in pairs)
-    wins = sum(s.wins for _, s in pairs)
-    cuts = sum(1 for t, s in pairs if s.player_id in t.cut_player_ids)
+    recorded = [standing for _, standing in pairs if _has_record(standing)]
+    games = sum(standing.wins + standing.draws + standing.losses for standing in recorded)
+    wins = sum(standing.wins for standing in recorded)
+    cuts = sum(1 for tournament, standing in pairs if standing.player_id in tournament.cut_player_ids)
     return {"win rate": wins / games if games else None, "conversion": cuts / len(pairs)}
 
 
@@ -113,7 +125,7 @@ def play_rate(snapshot: Snapshot, commander: str, card: str) -> tuple[int, int]:
 
 
 def meta_share(snapshot: Snapshot, commander: str) -> float:
-    entries = [standing for tournament in snapshot.tournaments() for standing in tournament.standings]
+    entries = deck_entries(snapshot)
     if not entries:
         return 0.0
     return sum(1 for standing in entries if commander in standing.commanders) / len(entries)

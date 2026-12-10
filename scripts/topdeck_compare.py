@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from pathlib import Path
 
 from cedh_brain.config import data_dir
@@ -10,20 +11,46 @@ from cedh_brain.fieldstats import (
     conversion_rate,
     conversion_score,
     coverage,
+    deck_entries,
     entry_stats,
     is_reliable,
     meta_share,
-    selection_gap,
     win_rate,
 )
+from cedh_brain.page import gap_with_samples
 from cedh_brain.snapshot import Snapshot
 from cedh_brain.windows import DAY_SECONDS
 
 ATTRIBUTION = "Data provided by TopDeck.gg"
 
 
-def _percent(value: float | None) -> str:
+def _share(value: float | None) -> str:
     return "n/a" if value is None else f"{100 * value:.1f}%"
+
+
+def _points(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f}%"
+
+
+def _day(seconds: int) -> str:
+    return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%d")
+
+
+def _print_gap(gap: dict | None) -> None:
+    if gap is None:
+        print("selection gap: none (no covered entries in a tournament with a known cut, exact)")
+        return
+    print("selection gap:")
+    print(f"  covered win rate: {_points(gap['covered win rate'])} ({gap['covered entries']} covered entries, estimate)")
+    print(
+        f"  all entries win rate: {_points(gap['all entries win rate'])} "
+        f"({gap['all entries']} entries with a known cut, estimate)"
+    )
+    print(f"  covered conversion: {_points(gap['covered conversion'])} ({gap['covered entries']} covered entries, estimate)")
+    print(
+        f"  all entries conversion: {_points(gap['all entries conversion'])} "
+        f"({gap['all entries']} entries with a known cut, estimate)"
+    )
 
 
 def report(
@@ -35,28 +62,57 @@ def report(
 ) -> None:
     snapshot = Snapshot(path)
     span = snapshot.span()
-    print(f"snapshot: {len(snapshot.tournaments())} tournaments, from {span[0] if span else 0} to {span[1] if span else 0}")
-    print(f"coverage: {100 * coverage(snapshot)['share']:.1f}% of entries have a complete deck")
-    print(f"selection gap: {selection_gap(snapshot)}")
+    tournaments = len(snapshot.tournaments())
+    if span is None:
+        print("snapshot: no tournaments")
+    else:
+        print(
+            f"snapshot: {tournaments} tournaments, from {_day(span[0])} to {_day(span[1])} "
+            f"({tournaments} tournaments, exact)"
+        )
+    deck_coverage = coverage(snapshot)
+    print(
+        f"coverage: {100 * deck_coverage['share']:.1f}% "
+        f"({deck_coverage['with a deck']} of {deck_coverage['entries']} entries, exact)"
+    )
+    _print_gap(gap_with_samples(snapshot))
     stats = entry_stats(commander_entries(snapshot, commander))
     if stats is None:
-        print(f"{commander}: no entries in this snapshot")
+        print(f"{commander}: no entries in this snapshot (0 entries, exact)")
     else:
         note = "" if is_reliable(stats.entries) else " (not enough data to be reliable)"
-        print(f"entries: {stats.entries}{note}")
-        print(f"meta share: {_percent(meta_share(snapshot, commander))}")
-        print(f"win rate: {_percent(win_rate(stats))}")
-        print(f"conversion rate: {_percent(conversion_rate(stats))}")
+        print(f"entries: {stats.entries} ({stats.entries} entries, exact){note}")
+        print(
+            f"meta share: {_share(meta_share(snapshot, commander))} "
+            f"({stats.entries} of {len(deck_entries(snapshot))} entries with a deck, estimate)"
+        )
+        selectors = f"{stats.known_cut_entries} entries in tournaments with a known top cut"
+        print(f"win rate: {_share(win_rate(stats))} ({stats.wins + stats.draws + stats.losses} games, estimate)")
+        print(f"conversion rate: {_share(conversion_rate(stats))} ({selectors}, estimate)")
         score = conversion_score(stats)
-        print(f"conversion score: {'n/a' if score is None else round(score, 1)}")
+        print(f"conversion score: {'n/a' if score is None else round(score, 1)} ({selectors}, estimate)")
     if reference_entries is not None and reference_days is not None:
         covered_days = 0 if span is None else (span[1] - span[0]) // DAY_SECONDS
         if covered_days < reference_days:
-            print(f"not comparable: the snapshot covers {covered_days} days, the reference {reference_days} days")
+            print(
+                f"not comparable: the snapshot covers {covered_days} days (exact), "
+                f"the reference {reference_days} days (exact)"
+            )
         else:
             since = span[1] - reference_days * DAY_SECONDS
-            ours = entry_stats([pair for pair in commander_entries(snapshot, commander) if pair[0].started_at >= since])
-            print(f"last {reference_days} days: {ours.entries if ours else 0} entries; reference {reference_entries}; difference {(ours.entries if ours else 0) - reference_entries:+d}")
+            ours = entry_stats(
+                [
+                    pair
+                    for pair in commander_entries(snapshot, commander)
+                    if pair[0].started_at is not None and pair[0].started_at >= since
+                ]
+            )
+            count = ours.entries if ours else 0
+            print(
+                f"last {reference_days} days: {count} entries ({count} entries, exact); "
+                f"reference {reference_entries} ({reference_entries} entries, exact); "
+                f"difference {count - reference_entries:+d} (exact)"
+            )
     print(ATTRIBUTION)
 
 

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from cedh_brain.snapshot import (
+    Skipped,
     Snapshot,
     Standing,
     Tournament,
@@ -173,3 +174,70 @@ def test_no_declared_cut_is_known_without_rounds():
 
 def test_a_declared_cut_without_rounds_for_it_is_unknown():
     assert normalise(synthetic_raw(), now=1_800_000_000)[0].cut_known is False
+
+
+def test_absent_tournament_fields_stay_unknown():
+    raw = [{"TID": "t1", "standings": [{"id": "p1", "name": "Ana", "deckObj": {}}]}]
+    tournament = normalise(raw, now=1_800_000_000)[0]
+    assert tournament.top_cut is None
+    assert tournament.started_at is None
+    assert tournament.cut_known is False
+    assert tournament.standings[0].wins is None
+    assert tournament.standings[0].draws is None
+    assert tournament.standings[0].losses is None
+
+
+def test_span_ignores_unknown_start_dates(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge(
+        [
+            Tournament("t1", "A", 1_700_000_000, None, (), frozenset(), cut_known=False),
+            Tournament("t2", "B", None, None, (), frozenset(), cut_known=False),
+        ]
+    )
+    assert snapshot.span() == (1_700_000_000, 1_700_000_000)
+
+
+def test_unknown_records_round_trip(tmp_path):
+    path = tmp_path / "s.jsonl.gz"
+    unknown = Standing("a", "a", None, None, None, (), None)
+    tournament = Tournament("t1", "Cup", None, None, (unknown,), frozenset(), cut_known=False)
+    snapshot = Snapshot(path)
+    snapshot.merge([tournament])
+    snapshot.save()
+    assert Snapshot(path).tournaments()[0] == tournament
+
+
+def test_old_records_without_the_new_fields_still_load():
+    tournament = from_records([{"tid": "t1", "name": "Weekly", "standings": []}])[0]
+    assert tournament.top_cut is None
+    assert tournament.started_at is None
+
+
+def test_a_card_without_an_id_keeps_its_name():
+    raw = [{"TID": "t1", "standings": [{"id": "p1", "deckObj": {"Mainboard": {"Forest": {"count": 99}}}}]}]
+    assert normalise(raw)[0].standings[0].cards == (("Forest", None, 99),)
+
+
+def test_a_card_without_a_name_or_count_is_skipped():
+    raw = [
+        {
+            "TID": "t1",
+            "standings": [
+                {
+                    "id": "p1",
+                    "deckObj": {"Mainboard": {"": {"id": "x", "count": 1}, "Forest": {"id": "f"}, "Island": {"id": "i", "count": 1}}},
+                }
+            ],
+        }
+    ]
+    skipped = Skipped()
+    standing = normalise(raw, skipped=skipped)[0].standings[0]
+    assert standing.cards == (("Island", "i", 1),)
+    assert skipped.count == 2
+
+
+def test_a_tournament_without_an_id_is_skipped():
+    skipped = Skipped()
+    assert normalise([{"standings": []}], skipped=skipped) == []
+    assert skipped.count == 1

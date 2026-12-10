@@ -10,23 +10,33 @@ from typing import Iterable
 DECK_SIZE = 100
 
 
+@dataclass
+class Skipped:
+    """Malformed records left out of a normalisation run."""
+
+    count: int = 0
+
+    def add(self) -> None:
+        self.count += 1
+
+
 @dataclass(frozen=True)
 class Standing:
     player: str
     player_id: str
-    wins: int
-    draws: int
-    losses: int
+    wins: int | None
+    draws: int | None
+    losses: int | None
     commanders: tuple[str, ...]
-    cards: tuple[tuple[str, str, int], ...] | None
+    cards: tuple[tuple[str, str | None, int], ...] | None
 
 
 @dataclass(frozen=True)
 class Tournament:
     tid: str
     name: str
-    started_at: int
-    top_cut: int
+    started_at: int | None
+    top_cut: int | None
     standings: tuple[Standing, ...]
     cut_player_ids: frozenset[str]
     cut_known: bool = True
@@ -42,16 +52,31 @@ def is_complete(standing: Standing) -> bool:
     return sum(count for _, _, count in standing.cards) + len(standing.commanders) == DECK_SIZE
 
 
-def _standing(row: dict) -> Standing:
+def _card(skipped: Skipped, name: str, data: object) -> tuple[str, str | None, int] | None:
+    if not name or not isinstance(data, dict):
+        skipped.add()
+        return None
+    count = data.get("count")
+    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
+        skipped.add()
+        return None
+    return (name, data.get("id"), count)
+
+
+def _standing(row: dict, skipped: Skipped) -> Standing:
     deck = row.get("deckObj") or {}
     main = deck.get("Mainboard") or {}
-    cards = tuple((name, data["id"], data["count"]) for name, data in main.items()) if deck else None
+    cards = (
+        tuple(entry for name, data in main.items() if (entry := _card(skipped, name, data)) is not None)
+        if deck
+        else None
+    )
     return Standing(
         player=row.get("name", ""),
         player_id=row.get("id", ""),
-        wins=row.get("wins") or 0,
-        draws=row.get("draws") or 0,
-        losses=row.get("losses") or 0,
+        wins=row.get("wins"),
+        draws=row.get("draws"),
+        losses=row.get("losses"),
         commanders=tuple(front_face(name) for name in (deck.get("Commanders") or {}).keys()),
         cards=cards,
     )
@@ -73,26 +98,43 @@ def _has_top_round(rounds: list[dict]) -> bool:
     return any(str(played.get("round", "")).lower().startswith("top") for played in rounds)
 
 
-def _tournament(item: dict, rounds: list[dict]) -> Tournament:
-    top_cut = item.get("topCut") or 0
+def _tournament(item: dict, rounds: list[dict], skipped: Skipped) -> Tournament | None:
+    tid = item.get("TID")
+    if not tid:
+        skipped.add()
+        return None
+    top_cut = item.get("topCut")
     return Tournament(
-        tid=item["TID"],
+        tid=tid,
         name=item.get("tournamentName") or "",
-        started_at=item.get("startDate") or 0,
+        started_at=item.get("startDate"),
         top_cut=top_cut,
-        standings=tuple(_standing(row) for row in item.get("standings") or []),
+        standings=tuple(_standing(row, skipped) for row in item.get("standings") or []),
         cut_player_ids=_cut_ids(rounds),
-        cut_known=top_cut == 0 or _has_top_round(rounds),
+        cut_known=top_cut == 0 or (top_cut is not None and _has_top_round(rounds)),
     )
 
 
-def normalise(raw: list[dict], rounds_raw: list[dict] | None = None, *, now: int | None = None) -> list[Tournament]:
-    rounds_by_tid = {item["TID"]: item.get("rounds") or [] for item in rounds_raw or []}
+def _within_window(started: int | None, now: int | None) -> bool:
+    return now is None or started is None or started <= now
+
+
+def normalise(
+    raw: list[dict],
+    rounds_raw: list[dict] | None = None,
+    *,
+    now: int | None = None,
+    skipped: Skipped | None = None,
+) -> list[Tournament]:
+    skipped = skipped if skipped is not None else Skipped()
+    rounds_by_tid = {item.get("TID"): item.get("rounds") or [] for item in rounds_raw or []}
     tournaments = []
     for item in raw:
-        if now is not None and (item.get("startDate") or 0) > now:
+        if not _within_window(item.get("startDate"), now):
             continue
-        tournaments.append(_tournament(item, rounds_by_tid.get(item["TID"], [])))
+        tournament = _tournament(item, rounds_by_tid.get(item.get("TID"), []), skipped)
+        if tournament is not None:
+            tournaments.append(tournament)
     return tournaments
 
 
@@ -136,9 +178,9 @@ def from_records(records: list[dict]) -> list[Tournament]:
                 Standing(
                     player=row["player"],
                     player_id=row["player_id"],
-                    wins=row["wins"],
-                    draws=row["draws"],
-                    losses=row["losses"],
+                    wins=row.get("wins"),
+                    draws=row.get("draws"),
+                    losses=row.get("losses"),
                     commanders=tuple(row["commanders"]),
                     cards=cards,
                 )
@@ -147,10 +189,10 @@ def from_records(records: list[dict]) -> list[Tournament]:
             Tournament(
                 tid=record["tid"],
                 name=record["name"],
-                started_at=record["started_at"],
-                top_cut=record["top_cut"],
+                started_at=record.get("started_at"),
+                top_cut=record.get("top_cut"),
                 standings=tuple(standings),
-                cut_player_ids=frozenset(record["cut"]),
+                cut_player_ids=frozenset(record.get("cut", ())),
                 cut_known=record.get("cut_known", True),
             )
         )
@@ -169,7 +211,10 @@ class Snapshot:
             return from_records([json.loads(line) for line in handle])
 
     def tournaments(self) -> list[Tournament]:
-        return sorted(self._by_tid.values(), key=lambda t: (t.started_at, t.tid))
+        return sorted(
+            self._by_tid.values(),
+            key=lambda t: (t.started_at is None, t.started_at if t.started_at is not None else 0, t.tid),
+        )
 
     def merge(self, tournaments: Iterable[Tournament]) -> int:
         added = 0
@@ -188,5 +233,5 @@ class Snapshot:
         temporary.replace(self.path)
 
     def span(self) -> tuple[int, int] | None:
-        starts = [t.started_at for t in self._by_tid.values()]
+        starts = [t.started_at for t in self._by_tid.values() if t.started_at is not None]
         return (min(starts), max(starts)) if starts else None

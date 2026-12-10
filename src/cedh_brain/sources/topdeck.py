@@ -37,6 +37,15 @@ class TopDeckClient:
     def wait(self, seconds: float) -> None:
         time.sleep(seconds)
 
+    @staticmethod
+    def _retry_delay(headers) -> float:
+        retry_after = headers.get("Retry-After") if headers else None
+        try:
+            requested = float(retry_after)
+        except (TypeError, ValueError):
+            requested = SECONDS_BETWEEN_REQUESTS
+        return max(requested, SECONDS_BETWEEN_REQUESTS)
+
     def tournaments_between(self, start: int, end: int, *, with_rounds: bool = False) -> list[dict]:
         body: dict = {"game": GAME, "format": "EDH", "start": start, "end": end, "columns": list(COLUMNS)}
         if with_rounds:
@@ -51,8 +60,7 @@ class TopDeckClient:
         except urllib.error.HTTPError as error:
             if error.code != 429:
                 raise
-            retry_after = error.headers.get("Retry-After") if error.headers else None
-            self.wait(float(retry_after) if retry_after else SECONDS_BETWEEN_REQUESTS)
+            self.wait(self._retry_delay(error.headers))
             data = json.loads(self.fetch(TOURNAMENTS_URL, headers, payload))
         if not isinstance(data, list):
             raise ValueError("TopDeck.gg returned something other than a list of tournaments.")

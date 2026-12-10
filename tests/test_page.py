@@ -4,7 +4,7 @@ import urllib.request
 
 from cedh_brain.page import commander_data, summary_data
 from cedh_brain.server import create_server
-from cedh_brain.snapshot import Snapshot, Standing, Tournament
+from cedh_brain.snapshot import Snapshot, Standing, Tournament, front_face
 
 KINNAN = "Kinnan, Bonder Prodigy"
 
@@ -104,8 +104,18 @@ def test_the_server_serves_the_page_and_the_endpoints(tmp_path):
         assert summary["tournaments"] == 1
         commander = json.loads(urllib.request.urlopen(base + "/api/commander?name=Kinnan%2C%20Bonder%20Prodigy").read())
         assert commander["entries"] == 30
+        doubled = json.loads(
+            urllib.request.urlopen(base + "/api/commander?name=Kinnan%2C%20Bonder%20Prodigy%20%2F%2F%20X").read()
+        )
+        assert doubled["entries"] == 30
         unknown = json.loads(urllib.request.urlopen(base + "/api/commander?name=Nobody").read())
         assert unknown is None
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_commander_data_matches_the_front_face_of_the_requested_name(tmp_path):
+    data = commander_data(Snapshot(snapshot_at(tmp_path)), KINNAN + " // Back Half")
+    assert data is not None
+    assert data["entries"] == 30

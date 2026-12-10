@@ -7,11 +7,22 @@ from pathlib import Path
 
 from cedh_brain.config import data_dir, load_secret
 from cedh_brain.fieldstats import coverage
-from cedh_brain.snapshot import Snapshot, is_complete, normalise
+from cedh_brain.snapshot import Skipped, Snapshot, is_complete, normalise
 from cedh_brain.sources.topdeck import SECONDS_BETWEEN_REQUESTS, TopDeckClient
 from cedh_brain.windows import split, unix_days_ago
 
 ATTRIBUTION = "Data provided by TopDeck.gg"
+
+UNITS = {
+    "requests": "requests",
+    "tournaments received": "tournaments",
+    "seconds": "seconds",
+    "bytes on disk": "bytes",
+    "tournaments": "tournaments",
+    "entries": "entries",
+    "entries with a complete deck": "entries",
+    "skipped malformed records": "records",
+}
 
 
 def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days: int, now: int | None = None) -> dict:
@@ -20,6 +31,7 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
     end = now if now is not None else int(time.time())
     start = unix_days_ago(days, now=end)
     snapshot = Snapshot(path)
+    skipped = Skipped()
     requests = 0
     tournaments_received = 0
     started = time.monotonic()
@@ -33,7 +45,7 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
         rounds_raw = client.tournaments_between(window_start, window_end, with_rounds=True)
         requests += 2
         tournaments_received += len(standings_raw) + len(rounds_raw)
-        snapshot.merge(normalise(standings_raw, rounds_raw, now=end))
+        snapshot.merge(normalise(standings_raw, rounds_raw, now=end, skipped=skipped))
         snapshot.save()
     tournaments = snapshot.tournaments()
     standings = [standing for tournament in tournaments for standing in tournament.standings]
@@ -46,7 +58,24 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
         "entries": len(standings),
         "entries with a complete deck": sum(1 for standing in standings if is_complete(standing)),
         "coverage share": coverage(snapshot)["share"],
+        "skipped malformed records": skipped.count,
     }
+
+
+def print_summary(summary: dict) -> None:
+    for name, value in summary.items():
+        if name == "skipped malformed records":
+            if value:
+                print(f"{name}: {value} ({value} records, exact)")
+            continue
+        if name == "coverage share":
+            print(
+                f"{name}: {100 * value:.1f}% "
+                f"({summary['entries with a complete deck']} of {summary['entries']} entries, exact)"
+            )
+            continue
+        print(f"{name}: {value} ({value} {UNITS.get(name, name)}, exact)")
+    print(ATTRIBUTION)
 
 
 def positive_int(text: str) -> int:
@@ -65,9 +94,7 @@ def main() -> None:
     path = Path(args.out) if args.out else data_dir() / "topdeck" / "snapshot.jsonl.gz"
     client = TopDeckClient(load_secret("TOPDECK_API_KEY"))
     summary = fetch_snapshot(client, path, days=args.days, window_days=args.window_days)
-    for name, value in summary.items():
-        print(f"{name}: {value}")
-    print(ATTRIBUTION)
+    print_summary(summary)
 
 
 if __name__ == "__main__":

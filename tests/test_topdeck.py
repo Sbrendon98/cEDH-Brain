@@ -76,4 +76,36 @@ def test_a_rate_limited_request_waits_and_is_retried_once(capsys):
     client.wait = lambda seconds: print(f"waited {seconds}")
     assert client.tournaments_between(1, 2) == []
     assert len(calls) == 2
-    assert "waited 2" in capsys.readouterr().out
+    assert "waited 13" in capsys.readouterr().out
+
+
+def test_a_retry_after_longer_than_the_gap_is_used(capsys):
+    calls = []
+
+    def limited(url, headers, body=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(url, 429, "slow down", {"Retry-After": "60"}, None)
+        return b"[]"
+
+    client = TopDeckClient("abc123", limited)
+    client.wait = lambda seconds: print(f"waited {seconds}")
+    client.tournaments_between(1, 2)
+    assert "waited 60" in capsys.readouterr().out
+
+
+def test_a_retry_after_http_date_falls_back_to_the_normal_gap(capsys):
+    calls = []
+
+    def limited(url, headers, body=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(
+                url, 429, "slow down", {"Retry-After": "Wed, 21 Oct 2015 07:28:00 GMT"}, None
+            )
+        return b"[]"
+
+    client = TopDeckClient("abc123", limited)
+    client.wait = lambda seconds: print(f"waited {seconds}")
+    client.tournaments_between(1, 2)
+    assert "waited 13" in capsys.readouterr().out

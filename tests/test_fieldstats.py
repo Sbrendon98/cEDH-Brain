@@ -4,6 +4,7 @@ from cedh_brain.fieldstats import (
     conversion_rate,
     coverage,
     conversion_score,
+    deck_entries,
     entry_stats,
     is_reliable,
     meta_share,
@@ -30,7 +31,9 @@ def test_entry_stats_add_up_games_and_top_cuts():
         (tournament("t1", [standing("a", KINNAN), standing("b", KINNAN)], 4, {"a"}), standing("a", KINNAN, 3, 1, 0)),
         (tournament("t2", [standing("a", KINNAN), standing("b", KINNAN)], 4, {"b"}), standing("b", KINNAN, 1, 0, 3)),
     ]
-    assert entry_stats(pairs) == EntryStats(entries=2, wins=4, draws=1, losses=3, top_cuts=2, expected_top_cuts=4.0)
+    assert entry_stats(pairs) == EntryStats(
+        entries=2, wins=4, draws=1, losses=3, top_cuts=2, expected_top_cuts=4.0, known_cut_entries=2
+    )
 
 
 def test_expected_top_cuts_count_only_tournaments_with_a_cut():
@@ -51,7 +54,7 @@ def test_rates_are_none_instead_of_dividing_by_zero():
 
 
 def test_rates_use_their_stated_formulas():
-    stats = EntryStats(10, 4, 1, 5, 3, 2.5)
+    stats = EntryStats(10, 4, 1, 5, 3, 2.5, known_cut_entries=10)
     assert conversion_rate(stats) == 0.3
     assert conversion_score(stats) == 120.0
 
@@ -122,9 +125,11 @@ def test_a_cut_that_was_not_reported_is_unknown_not_a_miss(tmp_path):
 
 
 def test_conversion_rate_leaves_unknown_cuts_out_of_its_denominator(tmp_path):
-    stats = EntryStats(entries=4, wins=0, draws=0, losses=0, top_cuts=1, expected_top_cuts=1.0, cut_unknown=2)
+    stats = EntryStats(
+        entries=4, wins=0, draws=0, losses=0, top_cuts=1, expected_top_cuts=1.0, known_cut_entries=2, cut_unknown=2
+    )
     assert conversion_rate(stats) == 0.5
-    assert conversion_rate(EntryStats(2, 0, 0, 0, 0, 0.0, 2)) is None
+    assert conversion_rate(EntryStats(2, 0, 0, 0, 0, 0.0, 0, 2)) is None
 
 
 def test_selection_gap_leaves_out_tournaments_with_an_unknown_cut(tmp_path):
@@ -156,3 +161,42 @@ def test_selection_gap_win_rate_counts_draws_and_losses_in_its_denominator(tmp_p
 def test_an_empty_field_with_a_declared_cut_adds_no_expected_top_cut():
     empty = Tournament("t1", "Cup", 1_700_000_000, 4, (), frozenset())
     assert entry_stats([(empty, standing("a", KINNAN))]).expected_top_cuts == 0
+
+
+def test_meta_share_divides_by_entries_with_a_deck(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    deckless = Standing("b", "b", 0, 0, 0, (), None)
+    snapshot.merge([tournament("t1", [standing("a", KINNAN), deckless])])
+    assert meta_share(snapshot, KINNAN) == 1.0
+    assert len(deck_entries(snapshot)) == 1
+
+
+def test_conversion_counts_only_entries_from_tournaments_with_a_cut():
+    pairs = [
+        (tournament("t1", [standing("a", KINNAN)]), standing("a", KINNAN)),
+        (tournament("t2", [standing("b", KINNAN)], 4, {"b"}), standing("b", KINNAN)),
+    ]
+    stats = entry_stats(pairs)
+    assert stats.known_cut_entries == 1
+    assert stats.cut_unknown == 0
+    assert conversion_rate(stats) == 1.0
+
+
+def test_cut_unknown_counts_only_declared_cuts_that_were_not_reported():
+    reported = tournament("t1", [standing("a", KINNAN)], 4, {"a"})
+    unreported = Tournament("t2", "t2", 1_700_000_000, 4, (standing("b", KINNAN),), frozenset(), cut_known=False)
+    no_cut = tournament("t3", [standing("c", KINNAN)])
+    pairs = [(reported, standing("a", KINNAN)), (unreported, standing("b", KINNAN)), (no_cut, standing("c", KINNAN))]
+    stats = entry_stats(pairs)
+    assert stats.known_cut_entries == 1
+    assert stats.cut_unknown == 1
+
+
+def test_entries_with_unknown_records_add_no_games():
+    pairs = [
+        (tournament("t1", [standing("a", KINNAN)]), Standing("a", "a", 2, 1, 1, (KINNAN,), (("Forest", "0c", 99),))),
+        (tournament("t2", [standing("b", KINNAN)]), Standing("b", "b", None, None, None, (KINNAN,), (("Forest", "0c", 99),))),
+    ]
+    stats = entry_stats(pairs)
+    assert (stats.wins, stats.draws, stats.losses) == (2, 1, 1)
+    assert win_rate(stats) == 0.5
