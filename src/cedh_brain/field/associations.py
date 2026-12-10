@@ -216,12 +216,96 @@ def _combo_items(field: CommanderField, positions: Sequence[int], keys: Sequence
 
 
 def _combo_side(field, keys, positions, running, cut, support):
-    """One half's difference; ``support`` is the field-level count of the smaller side (decks, not game records)."""
+    """One half's difference; ``support`` is the smaller side's deck count inside that half."""
     with_items, without_items = _combo_items(field, positions, keys, running, cut)
     difference_ = difference(with_items, without_items)
-    if difference_.delta is None or difference_.se is None or not difference_.se > 0:
+    if difference_.delta is None or difference_.se is None or difference_.se <= 0:
         return None
     return Candidate("", difference_.delta, difference_.se, support), difference_
+
+
+def _combo_pieces(combo) -> tuple[str, ...]:
+    return tuple(front_face(piece) for piece in combo.cards)
+
+
+def _combo_running(decks, pieces) -> set[int]:
+    wanted = set(pieces)
+    return {position for position, cards in enumerate(decks) if wanted <= cards}
+
+
+def _combo_skip_note(running, total, pieces, all_cards, min_with, min_without) -> str | None:
+    if len(running) >= min_with and total - len(running) >= min_without:
+        return None
+    missing = sorted(set(pieces) - all_cards)
+    if missing:
+        return f"no deck holds every piece (missing {', '.join(missing)})"
+    return f"only {len(running)} of {total} decks run it (need {min_with} running and {min_without} not)"
+
+
+def _combo_half(field, keys, positions, running, cut, tag, combo_id, label, bucket):
+    """One half of one statistic: adds its candidate to the bucket and returns its (estimate, interval)."""
+    in_half = sum(1 for position in positions if position in running)
+    support = min(in_half, len(positions) - in_half)
+    side = _combo_side(field, keys, positions, running, cut, support)
+    if side is None:
+        return None
+    candidate, difference_ = side
+    bucket.append(replace(candidate, label=f"{tag}: {combo_id}: {label}"))
+    return difference_.delta, normal_interval(difference_.delta, difference_.se)
+
+
+def _combo_row(field, keys, halves, running, combo, label, buckets) -> ComboAssociation:
+    """One combo with enough decks: fills the candidate buckets and returns its detail row."""
+    row = ComboAssociation(combo.id, _combo_pieces(combo), len(running), len(running) / len(field))
+    for tag, cut, pair in (("win", False, buckets["win"]), ("cut", True, buckets["cut"])):
+        found = []
+        for positions, bucket in zip(halves, pair):
+            span = _combo_half(field, keys, positions, running, cut, tag, combo.id, label, bucket)
+            if span is not None:
+                found.append(span)
+        if found:
+            row = replace(row, **{f"{tag}_difference": found[-1]})
+    return row
+
+
+def _mark_confirmed(details, confirmed) -> list[ComboAssociation]:
+    win_ids = {label.split(": ")[1] for label in confirmed if label.startswith("win: ")}
+    cut_ids = {label.split(": ")[1] for label in confirmed if label.startswith("cut: ")}
+    return [
+        replace(detail, win_confirmed=detail.combo_id in win_ids, cut_confirmed=detail.combo_id in cut_ids)
+        for detail in details
+    ]
+
+
+def _empty_combo_family() -> FamilyResult:
+    return FamilyResult(
+        family="combo win rate / combo top cut",
+        tests_run=0,
+        passed_discovery=0,
+        confirmed=0,
+        findings=(),
+        unconfirmed=(),
+        skipped=(),
+        note="no field data: the field has no decks",
+        rules="no tests run: the field has no decks. Findings would be 'associated with', never causes.",
+    )
+
+
+def _combo_details(field, combos, min_with, min_without, keys, decks, halves, buckets):
+    """Each combo's skipped reason or its detail row, with its candidates added to the four buckets."""
+    details, skipped = [], []
+    all_cards = set().union(*decks) if decks else set()
+    for combo in combos.included:
+        pieces = _combo_pieces(combo)
+        running = _combo_running(decks, pieces)
+        label = " + ".join(pieces)
+        note = _combo_skip_note(running, len(field), pieces, all_cards, min_with, min_without)
+        if note is None:
+            details.append(_combo_row(field, keys, halves, running, combo, label, buckets))
+        else:
+            skipped.append(f"combo {label}: {note}")
+            details.append(ComboAssociation(combo.id, pieces, len(running), len(running) / len(field), note=note))
+    return details, tuple(skipped)
 
 
 def combo_associations(
@@ -233,65 +317,20 @@ def combo_associations(
 ) -> FamilyResult:
     """Run each combo's win rate and top-cut difference through the guard; skip combos with too few decks."""
     if not field:
-        return FamilyResult(
-            family="combo win rate / combo top cut",
-            tests_run=0,
-            passed_discovery=0,
-            confirmed=0,
-            findings=(),
-            unconfirmed=(),
-            skipped=(),
-            note="no field data: the field has no decks",
-            rules=(
-                "no tests run: the field has no decks. Findings would be 'associated with', never causes."
-            ),
-        )
+        return _empty_combo_family()
     commander = field.commanders[0] if field.commanders else None
     keys = [cluster_key(index, entry) for index, entry in enumerate(field.entries)]
-    decks = [{front_face(card) for card in entry.cards} | ({commander} if commander else set()) for entry in field.entries]
-    left, right = _halves(field)
-    win_discovery, cut_discovery, win_confirmation, cut_confirmation = [], [], [], []
-    details, skipped = [], []
-    for combo in combos.included:
-        pieces = tuple(front_face(piece) for piece in combo.cards)
-        running = {position for position, cards in enumerate(decks) if set(pieces) <= cards}
-        label = " + ".join(pieces)
-        if len(running) < min_with or len(field) - len(running) < min_without:
-            missing = sorted(set(pieces) - set().union(*decks)) if decks else list(pieces)
-            note = (
-                f"no deck holds every piece (missing {', '.join(missing)})" if missing
-                else f"only {len(running)} of {len(field)} decks run it "
-                f"(need {min_with} running and {min_without} not)"
-            )
-            skipped.append(f"combo {label}: {note}")
-            details.append(ComboAssociation(combo.id, pieces, len(running), len(running) / len(field), note=note))
-            continue
-        row = ComboAssociation(combo.id, pieces, len(running), len(running) / len(field))
-        for cut, tag, disc, conf in (
-            (False, "win", win_discovery, win_confirmation),
-            (True, "cut", cut_discovery, cut_confirmation),
-        ):
-            for positions, bucket in ((left, disc), (right, conf)):
-                in_half = sum(1 for position in positions if position in running)
-                support = min(in_half, len(positions) - in_half)  # decks, not game records
-                side = _combo_side(field, keys, positions, running, cut, support)
-                if side is not None:
-                    candidate, difference_ = side
-                    bucket.append(replace(candidate, label=f"{tag}: {combo.id}: {label}"))
-                    span = normal_interval(difference_.delta, difference_.se)
-                    if tag == "win":
-                        row = replace(row, win_difference=(difference_.delta, span))
-                    else:
-                        row = replace(row, cut_difference=(difference_.delta, span))
-        details.append(row)
-    win = guard("combo win rate", win_discovery, win_confirmation, min_decks=min(min_with, min_without))
-    cut = guard("combo top cut", cut_discovery, cut_confirmation, min_decks=min(min_with, min_without))
-    confirmed = {finding.label for finding in (*win.findings, *cut.findings)}
-    details = [
-        replace(detail, win_confirmed=f"win: {detail.combo_id}:" in {label.split(": ")[0] + ": " + detail.combo_id + ":" for label in confirmed},
-                cut_confirmed=f"cut: {detail.combo_id}:" in {label.split(": ")[0] + ": " + detail.combo_id + ":" for label in confirmed})
-        for detail in details
+    decks = [
+        {front_face(card) for card in entry.cards} | ({commander} if commander else set())
+        for entry in field.entries
     ]
+    halves = _halves(field)
+    buckets: dict[str, tuple[list, list]] = {"win": ([], []), "cut": ([], [])}
+    details, skipped = _combo_details(field, combos, min_with, min_without, keys, decks, halves, buckets)
+    minimum = min(min_with, min_without)
+    win = guard("combo win rate", buckets["win"][0], buckets["win"][1], min_decks=minimum)
+    cut = guard("combo top cut", buckets["cut"][0], buckets["cut"][1], min_decks=minimum)
+    confirmed = {finding.label for finding in (*win.findings, *cut.findings)}
     return FamilyResult(
         family="combo win rate / combo top cut",
         tests_run=win.tests_run + cut.tests_run,
@@ -299,10 +338,10 @@ def combo_associations(
         confirmed=win.confirmed + cut.confirmed,
         findings=win.findings + cut.findings,
         unconfirmed=win.unconfirmed + cut.unconfirmed,
-        skipped=tuple(skipped) + win.skipped + cut.skipped,
+        skipped=skipped + win.skipped + cut.skipped,
         wording="associated with",
         rules=win.rules + " " + cut.rules,
-        details=tuple(details),
+        details=tuple(_mark_confirmed(details, confirmed)),
     )
 
 

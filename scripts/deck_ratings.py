@@ -12,7 +12,7 @@ from cedh_brain.field.rating_report import rating_report
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.snapshot import Snapshot
 from cedh_brain.windows import positive_int
-from scripts.deck_report import SourceError, print_report, read_source
+from cedh_brain.cli import SourceError, print_report, read_source
 
 FETCH = default_fetch
 NO_SNAPSHOT = "no snapshot at {path}; run scripts/topdeck_fetch.py first"
