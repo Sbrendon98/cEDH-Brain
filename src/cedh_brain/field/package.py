@@ -113,7 +113,12 @@ def _names(cards: Iterable[str], commanders: frozenset[str]) -> tuple[str, ...]:
     return tuple(names)
 
 
-def package_roles(commanders: Iterable[str], include: Iterable[str] = (), exclude: Iterable[str] = (), any_: Iterable[str] = ()) -> Roles:
+def package_roles(
+    commanders: Iterable[str],
+    include: Iterable[str] = (),
+    exclude: Iterable[str] = (),
+    any_: Iterable[str] = (),
+) -> Roles:
     """The package's roles, checked against the commanders of the field they are read in (names, any order)."""
     names = commander_names(commanders)
     roles = Roles(*(_names(cards, names) for cards in (include, exclude, any_)))
