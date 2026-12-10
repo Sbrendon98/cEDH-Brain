@@ -1,0 +1,61 @@
+[
+ {
+  "TID": "cdh-hobby-quest-5",
+  "topCut": 4,
+  "rounds": [
+   {
+    "round": "Top 4",
+    "tables": [
+     {
+      "table": 1,
+      "players": [
+       {
+        "name": "Sebastian Gaytan",
+        "id": "oIYRfgYgGqV37q4Gz5T3BODCgc12"
+       },
+       {
+        "name": "Juan Pablo Hinojosa",
+        "id": "i9IzNj4RIRYz3NMHpW9tbNCZR5M2"
+       },
+       {
+        "name": "Carlos Perez Sanmiguel",
+        "id": "iJEODzs0I7Rlveyvz4jtZnQ6mgh1"
+       },
+       {
+        "name": "Diego Rojas",
+        "id": "YuDrMnx13AdZ46iwidhnHKIHIUE3"
+       }
+      ],
+      "winner": "Draw"
+     }
+    ]
+   }
+  ],
+  "standings": [
+   {
+    "name": "Sebastian Gaytan",
+    "id": "oIYRfgYgGqV37q4Gz5T3BODCgc12"
+   },
+   {
+    "name": "Juan Pablo Hinojosa",
+    "id": "i9IzNj4RIRYz3NMHpW9tbNCZR5M2"
+   },
+   {
+    "name": "Carlos Perez Sanmiguel",
+    "id": "iJEODzs0I7Rlveyvz4jtZnQ6mgh1"
+   },
+   {
+    "name": "Diego Rojas",
+    "id": "YuDrMnx13AdZ46iwidhnHKIHIUE3"
+   },
+   {
+    "name": "Brandom S",
+    "id": "A1EVysUSOxbVgzOSXlD4byq9x1s2"
+   },
+   {
+    "name": "Luis Virues",
+    "id": "9odZyrL3BmOnagYuaEB1kjYZ6Sv2"
+   }
+  ]
+ }
+]
