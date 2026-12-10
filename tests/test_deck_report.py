@@ -10,7 +10,7 @@ from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
 from cedh_brain.deckstats.hands import hand_odds
 from cedh_brain.deckstats.profile import PLAY_STYLE_RULES
-from cedh_brain.deckstats.report import CARD_CREDIT, EDHTOP16_CREDIT, deck_report
+from cedh_brain.deckstats.report import CARD_CREDIT, EDHTOP16_CREDIT, deck_report, percent
 from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import legality_warnings
@@ -136,8 +136,9 @@ def test_the_interaction_line_names_the_count_and_the_rule(tmp_path):
 def test_the_counted_section_shows_each_rule_and_the_cards_behind_the_count(tmp_path):
     lines = lines_of(report_for(tmp_path), "Counted")
     assert any(line.startswith("Counterspells: 1 card") and "counter target" in line for line in lines)
-    assert any(line.startswith("Counterspells found:") and "Counterspell" in line for line in lines)
-    assert any(line.startswith("Ramp: 3 cards") for line in lines)
+    assert "Counterspells cards: Counterspell (distinct)" in lines
+    assert any(line.startswith("Ramp: 3 cards (by copies;") for line in lines)
+    assert "Ramp cards: Basalt Monolith, Sol Ring (distinct)" in lines
 
 
 def test_the_combo_count_line_names_its_source(tmp_path):
@@ -191,7 +192,7 @@ def test_missing_cards_are_named_and_the_rest_of_the_report_still_prints(tmp_pat
     assert "Sol Ring" not in report.missing and len(report.missing) == 99
     lines = lines_of(report, "Composition")
     line = line_starting(lines, "Missing card data:")
-    assert line.startswith("Missing card data: 99 cards (Sisay, Weatherlight Captain, Abrupt Decay")
+    assert line.startswith("Missing card data: 99 cards (99 copies; Sisay, Weatherlight Captain, Abrupt Decay")
     assert "left out of the exact counts" in line and "counted in the hand-odds library" in line
     assert [title for title, _basis, _lines in report.sections()] == [title for title, _ in SECTIONS]
     assert "Mana curve: 0:0 1:1 2:0 3:0 4:0 5:0 6:0 7+:0 (1 nonland card, exact)" in lines
@@ -246,7 +247,7 @@ def test_to_dict_is_plain_json_with_the_raw_numbers(tmp_path):
     data = report_for(tmp_path).to_dict()
     assert json.loads(json.dumps(data)) == data
     assert [section["title"] for section in data["sections"]] == [title for title, _ in SECTIONS]
-    assert data["composition"]["curve"] == {"1": 2, "2": 1, "3": 2}
+    assert data["composition"]["curve"] == {"0": 0, "1": 2, "2": 1, "3": 2, "4": 0, "5": 0, "6": 0, "7": 0}
     assert data["mana"]["pips"]["U"] == 2
     assert 0 < data["hands"]["keepable"] <= 1
     assert data["tags"]["counts"]["counterspell"] == 1
@@ -257,6 +258,8 @@ def test_to_dict_is_plain_json_with_the_raw_numbers(tmp_path):
     assert data["credits"] == [CARD_CREDIT, COMBO_CREDIT]
     assert [w["kind"] for w in data["warnings"]] == ["copies", "card_total"]
     assert data["missing"] == []
+    assert "rule" not in data["hands"]["color_access"][0]
+    assert data["hands"]["color_access_rule"].startswith("Cards seen are 7 plus")
 
 
 def test_to_dict_for_a_deck_without_combos_marks_them_unavailable(tmp_path):
@@ -280,5 +283,78 @@ def test_hybrid_free_and_unproductive_cards_get_their_own_lines(tmp_path):
     assert line_starting(mana, "Lands without produced-mana data:").startswith("Lands without produced-mana data: Command Tower")
     assert line_starting(mana, "Commander pips:").startswith("Commander pips: W:0 U:1 B:0 R:0 G:1")
     counted = lines_of(report, "Counted")
-    assert line_starting(counted, "Free spells:").startswith("Free spells: 1 card (1 always free, 0 conditionally free; rule:")
-    assert "Always free: Mox Opal" in counted
+    assert line_starting(counted, "Free spells:").startswith("Free spells: 1 card (by copies; 1 always free, 0 conditionally free; rule:")
+    assert "Always free cards: Mox Opal (distinct)" in counted
+
+
+def test_a_malformed_combo_payload_is_reported_not_raised(tmp_path):
+    for payload in (b'{"foo":1}', b"[1,2]"):
+        report = report_for(tmp_path / payload.decode()[:3], fetch=Fetcher(combos=payload))
+        assert lines_of(report, "Combos") == ["Combos unavailable: unexpected Commander Spellbook response"]
+        profile = lines_of(report, "Profile")
+        assert line_starting(profile, "Two-card combos:").startswith("Two-card combos: unavailable")
+        assert line_starting(profile, "Play style:").startswith("Play style: not decided")
+
+
+@pytest.mark.parametrize(
+    "value, text",
+    [
+        (None, "n/a"),
+        (0.0, "0.0%"),
+        (0.0004, "<0.1%"),
+        (0.0005, "0.1%"),
+        (0.375, "37.5%"),
+        (0.9994, "99.9%"),
+        (0.9995, "99.9%+"),
+        (0.99999, "99.9%+"),
+        (1.0, "100.0%"),
+    ],
+)
+def test_percent_never_rounds_a_chance_to_zero_or_to_certainty(value, text):
+    assert percent(value) == text
+
+
+def test_counts_of_one_are_singular_and_an_empty_type_list_says_none(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Opening hands")
+    assert line_starting(lines, "Access to U on the play").startswith(
+        "Access to U on the play (1 land source, 1 source in 8 cards)"
+    )
+    commander_only = report_for(tmp_path / "c", source="// Commander\n1 Kinnan, Bonder Prodigy\n")
+    composition = lines_of(commander_only, "Composition")
+    assert line_starting(composition, "Card types:").startswith("Card types: none (0 cards with card data")
+
+
+def test_colour_access_is_listed_only_for_colours_the_deck_can_make(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Opening hands")
+    assert any(line.startswith("Access to G on the play (2 land sources, 2 sources in 8 cards): turn 1 100.0% lands") for line in lines)
+    assert not any(line.startswith("Access to W") or line.startswith("Access to B") for line in lines)
+    assert any(line.startswith("Cards seen are 7 plus the draws") for line in lines)
+    bare = report_for(tmp_path / "b", source="// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n1 Counterspell\n")
+    assert not any(line.startswith("Access to") for line in lines_of(bare, "Opening hands"))
+
+
+def test_almost_included_combos_are_listed_with_their_cards(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Combos")
+    assert "Almost included: 3 combos one card away (listed by Commander Spellbook, not counted as included)" in lines
+    assert "513-5034--46: Hullbreaker Horror + Sol Ring" in lines
+
+
+def test_a_combo_without_details_has_no_empty_parentheses(tmp_path):
+    from cedh_brain.combos import Combo
+    from cedh_brain.deckstats.report import _combo_line
+
+    assert _combo_line(Combo(id="1-2", cards=("A", "B"))) == "1-2: A + B"
+    assert _combo_line(Combo(id="1-2", cards=("A", "B"), produces=("X",))) == "1-2: A + B (produces X)"
+
+
+def test_the_missing_line_counts_copies_and_the_counted_section_says_what_is_left_out(tmp_path):
+    store = small_store()
+    del store.cards["Forest"]
+    report = report_for(tmp_path, store=store)
+    assert line_starting(lines_of(report, "Composition"), "Missing card data:").startswith(
+        "Missing card data: 1 card (2 copies; Forest)"
+    )
+    counted = lines_of(report, "Counted")
+    assert "Cards without Scryfall data are not categorised: 1 card (2 copies; Forest)" in counted
+    assert report.to_dict()["missing"] == [{"name": "Forest", "copies": 2}]
+    assert not any(line.startswith("Cards without Scryfall data") for line in lines_of(report_for(tmp_path / "ok"), "Counted"))

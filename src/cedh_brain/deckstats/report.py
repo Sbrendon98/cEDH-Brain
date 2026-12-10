@@ -46,6 +46,7 @@ CARD_CREDIT = "Card data from Scryfall"
 EDHTOP16_CREDIT = "Deck list from EDHTop16"
 NO_COMMANDER = "no commander was found in the deck list, so Commander Spellbook was not asked"
 ACCESS_TURNS = (1, 2, 3)
+_MISSING_TAIL = "left out of the exact counts, but counted in the hand-odds library"
 NO_COMBOS = ComboReport(included=(), almost_included=(), retrieved_at="")
 _COUNTED_CATEGORIES = (
     (COUNTERSPELL, "Counterspells"),
@@ -83,6 +84,15 @@ class DeckReport:
     def missing(self) -> tuple[str, ...]:
         return self.resolved.missing
 
+    @property
+    def missing_copies(self) -> dict[str, int]:
+        """Copies in the deck list of each card the store did not know, in deck order."""
+        copies = {name: 0 for name in self.missing}
+        for resolved in self.resolved.commanders + self.resolved.cards:
+            if resolved.data is None:
+                copies[resolved.entry.name] += resolved.entry.quantity
+        return copies
+
     def sections(self) -> list[tuple[str, str, list[str]]]:
         return [(title, basis, build(self)) for title, basis, build in _SECTIONS]
 
@@ -90,16 +100,27 @@ class DeckReport:
         return _to_dict(self)
 
 
-def _plural(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+def _plural(count: int, noun: str, many: str | None = None) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {many or noun + 's'}"
 
 
-def _pct(value: float | None) -> str:
-    return "n/a" if value is None else f"{100 * value:.1f}%"
+def percent(value: float | None) -> str:
+    """A chance as text that never rounds a possible event to 0% or a miss to 100%."""
+    if value is None:
+        return "n/a"
+    if value == 0:
+        return "0.0%"
+    if value >= 1:
+        return "100.0%"
+    if value >= 0.9995:
+        return "99.9%+"
+    if value < 0.0005:
+        return "<0.1%"
+    return f"{100 * value:.1f}%"
 
 
 def _by_color(counts: dict, shares: bool = False) -> str:
-    return " ".join(f"{color}:{_pct(counts[color]) if shares else counts[color]}" for color in COLORS)
+    return " ".join(f"{color}:{percent(counts[color]) if shares else counts[color]}" for color in COLORS)
 
 
 def _named(names) -> str:
@@ -132,12 +153,14 @@ def _legality_lines(report: DeckReport) -> list[str]:
 # Composition
 
 
-def _missing_line(report: DeckReport) -> str:
+def _missing_text(report: DeckReport) -> str:
     names = report.missing
-    return (
-        f"Missing card data: {_plural(len(names), 'card')} ({_named(names)}); "
-        "left out of the exact counts, but counted in the hand-odds library"
-    )
+    copies = sum(report.missing_copies.values())
+    return f"{_plural(len(names), 'card')} ({_plural(copies, 'copy', 'copies')}; {_named(names)})"
+
+
+def _missing_line(report: DeckReport) -> str:
+    return f"Missing card data: {_missing_text(report)}; {_MISSING_TAIL}"
 
 
 def _curve_text(comp: Composition) -> str:
@@ -147,6 +170,8 @@ def _curve_text(comp: Composition) -> str:
 
 
 def _types_text(comp: Composition) -> str:
+    if not comp.types:
+        return "none"
     ordered = sorted(comp.types.items(), key=lambda item: (-item[1], item[0]))
     return " ".join(f"{name}:{count}" for name, count in ordered)
 
@@ -219,18 +244,18 @@ def _mana_lines(report: DeckReport) -> list[str]:
 
 
 def _distribution_text(odds: HandOdds) -> str:
-    return " ".join(f"{count}:{_pct(chance)}" for count, chance in odds.distribution.items())
+    return " ".join(f"{count}:{percent(chance)}" for count, chance in odds.distribution.items())
 
 
 def _access_line(color: str, items: list[ColorAccess]) -> str:
     first = items[0]
     turns = ", ".join(
-        f"turn {item.turn} {_pct(item.land_probability)} lands / {_pct(item.any_probability)} any source"
+        f"turn {item.turn} {percent(item.land_probability)} lands / {percent(item.any_probability)} any source"
         for item in items
     )
     return (
-        f"Access to {color} on the play ({first.land_sources} land sources, {first.all_sources} sources "
-        f"in {_plural(first.library, 'card')}): {turns} (exact)"
+        f"Access to {color} on the play ({_plural(first.land_sources, 'land source')}, "
+        f"{_plural(first.all_sources, 'source')} in {_plural(first.library, 'card')}): {turns} (exact)"
     )
 
 
@@ -249,8 +274,8 @@ def _hands_lines(report: DeckReport) -> list[str]:
         f"Library: {_plural(odds.library, 'card')}, {_plural(odds.lands, 'land')} and "
         f"{_plural(odds.other_sources, 'other mana source')} (exact)",
         f"Lands in a {odds.hand}-card opening hand: {_distribution_text(odds)} (hypergeometric, {sample}, exact)",
-        f"Four or more lands: {_pct(odds.four_or_more)} ({sample}, exact)",
-        f"Keepable hand: {_pct(odds.keepable)} ({sample}; rule: {odds.keepable_rule})",
+        f"Four or more lands: {percent(odds.four_or_more)} ({sample}, exact)",
+        f"Keepable hand: {percent(odds.keepable)} ({sample}; rule: {odds.keepable_rule})",
         odds.land_rule,
         *_access_lines(report),
     ]
@@ -262,21 +287,21 @@ def _hands_lines(report: DeckReport) -> list[str]:
 def _category_lines(tags: TagSummary) -> list[str]:
     lines = []
     for category, title in _COUNTED_CATEGORIES:
-        lines.append(f"{title}: {_plural(tags.counts[category], 'card')} (rule: {tags.rules[category]})")
+        lines.append(f"{title}: {_plural(tags.counts[category], 'card')} (by copies; rule: {tags.rules[category]})")
         if tags.cards[category]:
-            lines.append(f"{title} found: {_named(tags.cards[category])}")
+            lines.append(f"{title} cards: {_named(tags.cards[category])} (distinct)")
     return lines
 
 
 def _free_lines(tags: TagSummary) -> list[str]:
     always, conditional = tags.counts["free_always"], tags.counts["free_conditional"]
     lines = [
-        f"Free spells: {_plural(always + conditional, 'card')} ({always} always free, "
+        f"Free spells: {_plural(always + conditional, 'card')} (by copies; {always} always free, "
         f"{conditional} conditionally free; rule: {tags.rules[FREE]})"
     ]
     for label, key in (("Always free", "always"), ("Conditionally free", "conditional")):
         if tags.free[key]:
-            lines.append(f"{label}: {_named(tags.free[key])}")
+            lines.append(f"{label} cards: {_named(tags.free[key])} (distinct)")
     free_names = set(tags.free["always"]) | set(tags.free["conditional"])
     lines.extend(f"Free condition, {name}: {text}" for name, text in tags.conditions.items() if name in free_names)
     return lines
@@ -289,7 +314,10 @@ def _counted_lines(report: DeckReport) -> list[str]:
         f"Interaction: {_plural(report.facts.interaction, 'card')} "
         "(counterspell or removal, by oracle-text rules)"
     )
-    return lines + _free_lines(tags) + [f"Limits: {tags.limits}"]
+    lines.extend(_free_lines(tags))
+    if report.missing:
+        lines.append(f"Cards without Scryfall data are not categorised: {_missing_text(report)}")
+    return lines + [f"Limits: {tags.limits}"]
 
 
 # Combos
@@ -303,7 +331,8 @@ def _combo_line(combo: Combo) -> str:
         details.append(f"mana needed {combo.mana_needed}")
     if combo.steps:
         details.append("steps: " + _flat(combo.steps))
-    return f"{combo.id}: {' + '.join(combo.cards)} ({'; '.join(details)})"
+    head = f"{combo.id}: {' + '.join(combo.cards)}"
+    return f"{head} ({'; '.join(details)})" if details else head
 
 
 def _combos_lines(report: DeckReport) -> list[str]:
@@ -407,6 +436,29 @@ def _deck_summary(report: DeckReport) -> dict:
     }
 
 
+def _dense_curve(comp: Composition) -> dict[str, int]:
+    return {str(value): comp.curve.get(value, 0) for value in range(comp.curve_overflow_from + 1)}
+
+
+def _composition_dict(report: DeckReport) -> dict:
+    data = _plain(report.composition)
+    data["curve"] = _dense_curve(report.composition)
+    return data
+
+
+def _hands_dict(report: DeckReport) -> dict:
+    data = _plain(report.hands)
+    data["color_access"] = [
+        {key: value for key, value in entry.items() if key != "rule"} for entry in _plain(report.color_access)
+    ]
+    data["color_access_rule"] = COLOR_RULE
+    return data
+
+
+def _missing_list(report: DeckReport) -> list[dict]:
+    return [{"name": name, "copies": copies} for name, copies in report.missing_copies.items()]
+
+
 def _profile_dict(report: DeckReport) -> dict:
     facts = _plain(report.facts)
     if report.combos is None:
@@ -415,18 +467,16 @@ def _profile_dict(report: DeckReport) -> dict:
 
 
 def _to_dict(report: DeckReport) -> dict:
-    hands = _plain(report.hands)
-    hands["color_access"] = _plain(report.color_access)
     return {
         "sections": [
             {"title": title, "basis": basis, "lines": lines} for title, basis, lines in report.sections()
         ],
         "deck": _deck_summary(report),
         "warnings": _plain(report.warnings),
-        "missing": list(report.missing),
-        "composition": _plain(report.composition),
+        "missing": _missing_list(report),
+        "composition": _composition_dict(report),
         "mana": _plain(report.mana),
-        "hands": hands,
+        "hands": _hands_dict(report),
         "tags": _plain(report.tags),
         "combos": _plain(report.combos),
         "combos_unavailable": report.combos_unavailable,
@@ -445,7 +495,7 @@ def _load_combos(deck, combo_cache: Path, fetch, refresh: bool) -> tuple[ComboRe
         return None, NO_COMMANDER
     try:
         return find_combos(deck, combo_cache, fetch, refresh), None
-    except ImportFailed as error:
+    except (ImportFailed, ValueError) as error:
         return None, str(error)
 
 

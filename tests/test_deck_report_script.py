@@ -1,17 +1,30 @@
 """The report script: argument handling and exit codes, with every fetch faked."""
 import io
+import json
 
 import pytest
 
+from cedh_brain.cards.store import _cache_path
 from scripts import deck_report as script
 from tests.test_deck_report import COMBOS, SISAY_PAGE, SISAY_URL, TEXT, FakeStore, small_store
 
 COMBO_URL = "commanderspellbook"
+SCRYFALL_SOL_RING = {
+    "name": "Sol Ring",
+    "mana_cost": "{1}",
+    "type_line": "Artifact",
+    "oracle_text": "{T}: Add {C}{C}.",
+    "cmc": 1,
+    "produced_mana": ["C"],
+    "legalities": {"commander": "banned"},
+}
 
 
 def fake_fetch(url, headers, body=None):
     if "edhtop16.com" in url:
         return SISAY_PAGE
+    if "api.scryfall.com" in url:
+        return json.dumps(SCRYFALL_SOL_RING).encode()
     assert COMBO_URL in url, f"unexpected request: {url}"
     return COMBOS
 
@@ -20,13 +33,22 @@ def fake_fetch(url, headers, body=None):
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("CEDH_BRAIN_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(script, "FETCH", fake_fetch)
+
+
+@pytest.fixture
+def small(monkeypatch):
     monkeypatch.setattr(script, "make_store", lambda: small_store())
 
 
-def test_a_text_file_is_read_and_reported(tmp_path, capsys):
+@pytest.fixture
+def deck_file(tmp_path):
     path = tmp_path / "deck.txt"
     path.write_text(TEXT)
-    assert script.main([str(path)]) == 0
+    return path
+
+
+def test_a_text_file_is_read_and_reported(small, deck_file, capsys):
+    assert script.main([str(deck_file)]) == 0
     out = capsys.readouterr().out
     headers = [line for line in out.splitlines() if line.startswith("== ")]
     assert headers == [
@@ -43,14 +65,21 @@ def test_a_text_file_is_read_and_reported(tmp_path, capsys):
     assert "EDHTop16" not in out
 
 
-def test_the_report_is_saved_where_the_data_dir_says(tmp_path, capsys):
-    path = tmp_path / "deck.txt"
-    path.write_text(TEXT)
-    script.main([str(path)])
+def test_the_combo_cache_is_written_under_the_data_dir_combos_folder(small, deck_file, tmp_path):
+    script.main([str(deck_file)])
     assert any((tmp_path / "data" / "combos").iterdir())
 
 
-def test_a_dash_reads_the_deck_from_standard_input(monkeypatch, capsys):
+def test_the_real_store_caches_cards_under_the_data_dir_cards_folder(tmp_path, capsys):
+    path = tmp_path / "one.txt"
+    path.write_text("1 Sol Ring\n")
+    assert script.main([str(path)]) == 0
+    cached = list((tmp_path / "data" / "cards").iterdir())
+    assert [file.name for file in cached] == [_cache_path(tmp_path / "data" / "cards", "Sol Ring").name]
+    assert "banned: Sol Ring - Banned in Commander." in capsys.readouterr().out
+
+
+def test_a_dash_reads_the_deck_from_standard_input(small, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO(TEXT))
     assert script.main(["-"]) == 0
     assert "== Legality [exact] ==" in capsys.readouterr().out
@@ -65,14 +94,14 @@ def test_an_edhtop16_link_prints_all_three_credits(monkeypatch, capsys):
         assert credit in out
 
 
-def test_an_unsupported_link_returns_one_with_a_message_on_stderr(capsys):
+def test_an_unsupported_link_returns_one_with_a_message_on_stderr(small, capsys):
     assert script.main(["https://example.com/deck"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "unsupported link: https://example.com/deck" in captured.err
 
 
-def test_refresh_combos_asks_spellbook_again(tmp_path, monkeypatch):
+def test_refresh_combos_asks_spellbook_again(small, deck_file, monkeypatch):
     calls = []
 
     def counting(url, headers, body=None):
@@ -80,10 +109,92 @@ def test_refresh_combos_asks_spellbook_again(tmp_path, monkeypatch):
         return fake_fetch(url, headers, body)
 
     monkeypatch.setattr(script, "FETCH", counting)
-    path = tmp_path / "deck.txt"
-    path.write_text(TEXT)
-    script.main([str(path)])
-    script.main([str(path)])
+    script.main([str(deck_file)])
+    script.main([str(deck_file)])
     assert len(calls) == 1
-    script.main([str(path), "--refresh-combos"])
+    script.main([str(deck_file), "--refresh-combos"])
     assert len(calls) == 2
+
+
+def fails(capsys, argv, message):
+    assert script.main(argv) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+
+
+def test_a_mistyped_path_is_a_missing_file(small, tmp_path, capsys):
+    missing = str(tmp_path / "nope.txt")
+    fails(capsys, [missing], f"no such file: {missing}")
+
+
+def test_a_single_line_longer_than_a_file_name_is_a_missing_file_not_a_crash(small, capsys):
+    line = "1 Sol Ring " * 30
+    assert len(line) > 300
+    fails(capsys, [line], "no such file: ")
+
+
+def test_a_directory_is_not_a_file(small, tmp_path, capsys):
+    fails(capsys, [str(tmp_path)], f"not a file: {tmp_path}")
+
+
+def test_pasted_multi_line_text_longer_than_a_file_name_works(small, capsys):
+    text = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n" + "1 Sol Ring\n" * 40
+    assert len(text.encode()) > 255
+    assert script.main([text]) == 0
+    assert "== Legality [exact] ==" in capsys.readouterr().out
+
+
+def test_an_empty_file_has_no_cards(small, tmp_path, capsys):
+    path = tmp_path / "empty.txt"
+    path.write_text("")
+    fails(capsys, [str(path)], "no cards found in the deck list")
+
+
+def test_whitespace_on_standard_input_has_no_cards(small, monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin", io.StringIO("  \n\n "))
+    fails(capsys, ["-"], "no cards found in the deck list")
+
+
+def test_an_empty_argument_has_no_cards(small, capsys):
+    fails(capsys, [""], "no cards found in the deck list")
+
+
+def test_a_file_that_is_not_utf8_is_a_clean_error(small, tmp_path, capsys):
+    path = tmp_path / "latin.txt"
+    path.write_bytes("1 Lim-D\u00fbl's Vault\n".encode("latin-1"))
+    fails(capsys, [str(path)], f"cannot read {path} as UTF-8:")
+
+
+def test_a_utf8_file_with_an_accented_name_is_read(small, tmp_path, capsys):
+    path = tmp_path / "utf8.txt"
+    path.write_text("1 Lim-D\u00fbl's Vault\n", encoding="utf-8")
+    assert script.main([str(path)]) == 0
+
+
+def test_a_card_store_that_fails_is_reported_as_card_data(monkeypatch, deck_file, capsys):
+    class Broken:
+        def get(self, name):
+            raise OSError("disk full")
+
+    monkeypatch.setattr(script, "make_store", lambda: Broken())
+    fails(capsys, [str(deck_file)], "cannot read card data: disk full")
+
+
+def test_a_corrupt_card_cache_is_reported_as_card_data(tmp_path, capsys):
+    cards = tmp_path / "data" / "cards"
+    cards.mkdir(parents=True)
+    _cache_path(cards, "Sol Ring").write_text("{not json")
+    path = tmp_path / "one.txt"
+    path.write_text("1 Sol Ring\n")
+    fails(capsys, [str(path)], "cannot read card data:")
+
+
+@pytest.mark.parametrize("saved", ["[1]", '{"found": true, "card": {}}'])
+def test_a_card_cache_with_the_wrong_shape_is_reported_as_card_data(tmp_path, capsys, saved):
+    cards = tmp_path / "data" / "cards"
+    cards.mkdir(parents=True)
+    _cache_path(cards, "Sol Ring").write_text(saved)
+    path = tmp_path / "one.txt"
+    path.write_text("1 Sol Ring\n")
+    fails(capsys, [str(path)], "cannot read card data:")
