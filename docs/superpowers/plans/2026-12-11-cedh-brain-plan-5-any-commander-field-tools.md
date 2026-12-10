@@ -26,7 +26,7 @@ task as before: crapper (worst CC < 10), dryer, mutator (`--no-coverage --mutate
 - 445 ordered tuples collapse to 368 sets among pairs; 1,710 commander sets have at least one list.
 - New fixture `tests/fixtures/field/pairs-sample.jsonl.gz` (111 KB, ten whole real tournaments from the last 180 days
   of the snapshot, kept in snapshot record form). Tournament sizes are real (24, 24, 28, 51, 72, 82, 87, 89, 92, 100
-  players, top cuts 4, 4, 10, 10, 16 x 6). Only decks of six commander sets keep their card list (116 decks);
+  players, top cuts 4, 4, 10, 10, 16 x 6). Only decks of four commander sets keep their card list (116 decks);
   every other standing keeps its commanders and record but has no list, so it counts toward the tournament size
   without being a deck: Kraum / Tymna 68, Tayam 12, Thrasios / Yoshimaru 14, **Thrasios / Tymna 22** (all in the order
   Thrasios, Tymna). Thrasios / Tymna decks by tournament size, *checked*: 22 at any size, 18 in tournaments of 25+
