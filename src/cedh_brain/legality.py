@@ -115,7 +115,7 @@ def _copy_warnings(deck: Deck, known: dict[str, CardData | None], counts: dict[s
     warnings: list[LegalityWarning] = []
     for entry in deck.all_entries():
         card = known[entry.name]
-        if card is None or counts[entry.name] < 2:
+        if card is None:
             continue
         allowed = allowed_copies(card)
         if allowed is not None and counts[entry.name] > allowed:
@@ -129,6 +129,8 @@ def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
     warnings = _card_issues(deck, known, _commander_colors(deck, known))
     warnings.extend(_copy_warnings(deck, known, counts))
     warnings.extend(_commander_warnings(deck, known))
+    if not deck.commanders:
+        warnings.append(LegalityWarning("no_commander", "", "No commander is set, so the commander rules were not checked."))
     total = deck.card_count()
     if total != COMMANDER_COUNT:
         warnings.append(LegalityWarning("card_total", "", f"{total} cards; a Commander deck has 100."))

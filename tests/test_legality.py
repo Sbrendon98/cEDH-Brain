@@ -83,6 +83,12 @@ def test_seven_dwarves_allows_seven_copies():
     assert "copies" not in kinds(warnings)
 
 
+def test_a_single_copy_of_a_card_with_an_unlisted_number_word_is_not_a_copies_warning():
+    odd = card("Odd Horde", ("G",), "Creature — Elf", "A deck can have up to thirty cards named Odd Horde.")
+    warnings = legality_warnings(deck([("Odd Horde", 1)]), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Odd Horde": odd}))
+    assert "copies" not in kinds(warnings)
+
+
 def test_eight_dwarves_is_a_copies_warning():
     warnings = legality_warnings(deck([("Seven Dwarves", 8)]), SavedCards({"Kinnan, Bonder Prodigy": KINNAN, "Seven Dwarves": SEVEN_DWARVES}))
     assert "copies" in kinds(warnings)
@@ -110,6 +116,17 @@ def test_a_deck_with_no_commanders_does_not_produce_color_identity_warnings():
     rats = card("Relentless Rats", ("B",), "Creature — Rat")
     warnings = legality_warnings(deck([("Relentless Rats", 1)], commanders=()), SavedCards({"Relentless Rats": rats}))
     assert "color_identity" not in kinds(warnings)
+
+
+def test_a_deck_with_no_commander_is_warned_that_the_commander_rules_were_not_checked():
+    rats = card("Relentless Rats", ("B",), "Creature — Rat")
+    warnings = legality_warnings(deck([("Relentless Rats", 1)], commanders=()), SavedCards({"Relentless Rats": rats}))
+    assert [w.kind for w in warnings if w.kind == "no_commander"] == ["no_commander"]
+
+
+def test_a_deck_with_a_commander_has_no_no_commander_warning():
+    warnings = legality_warnings(deck([], commanders=(("Kinnan, Bonder Prodigy", KINNAN),)), SavedCards({"Kinnan, Bonder Prodigy": KINNAN}))
+    assert "no_commander" not in kinds(warnings)
 
 
 def test_a_banned_card_is_warned():
@@ -168,6 +185,21 @@ def test_a_named_partner_needs_its_named_partner():
     a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Partner with Commander B")
     c = card("Commander C", ("U",), "Legendary Creature — Human Wizard", "Partner")
     warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Commander C", c))), SavedCards({"Commander A": a, "Commander C": c}))
+    assert "pairing" in kinds(warnings)
+
+
+def test_two_named_partners_pair_when_either_names_the_other():
+    a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Partner with Commander B")
+    b = card("Commander B", ("U",), "Legendary Creature — Human Wizard", "Flying")
+    for first, second in ((("Commander A", a), ("Commander B", b)), (("Commander B", b), ("Commander A", a))):
+        warnings = legality_warnings(deck([], commanders=(first, second)), SavedCards({"Commander A": a, "Commander B": b}))
+        assert "pairing" not in kinds(warnings)
+
+
+def test_a_friends_forever_commander_does_not_pair_with_one_that_lacks_the_keyword():
+    a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Friends forever (You can have two commanders if both have friends forever.)")
+    b = card("Commander B", ("U",), "Legendary Creature — Human Wizard", "Flying")
+    warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Commander B", b))), SavedCards({"Commander A": a, "Commander B": b}))
     assert "pairing" in kinds(warnings)
 
 

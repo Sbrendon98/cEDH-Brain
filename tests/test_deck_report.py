@@ -231,6 +231,13 @@ def test_a_failed_combo_request_is_an_import_failure_that_names_the_message(tmp_
     assert lines_of(report, "Combos") == ["Combos unavailable: no route"]
 
 
+def test_a_deck_without_a_commander_says_so_in_its_warnings_and_how_to_name_one(tmp_path):
+    report = report_for(tmp_path, source=NO_COMMANDER_TEXT)
+    warning_lines = lines_of(report, "Legality")
+    assert any(line.startswith("no_commander:") for line in warning_lines)
+    assert "Commander heading" in lines_of(report, "Combos")[0]
+
+
 def test_a_deck_without_a_commander_never_asks_for_combos(tmp_path):
     fetch = Fetcher()
     report = report_for(tmp_path, source=NO_COMMANDER_TEXT, fetch=fetch)

@@ -118,12 +118,6 @@ def selection_gap(snapshot: Snapshot) -> dict | None:
     }
 
 
-def play_rate(snapshot: Snapshot, commander: str, card: str) -> tuple[int, int]:
-    complete = [standing for _, standing in commander_entries(snapshot, commander) if is_complete(standing)]
-    with_card = sum(1 for standing in complete if card in {name for name, _, _ in standing.cards or ()})
-    return with_card, len(complete)
-
-
 def meta_share(snapshot: Snapshot, commander: str) -> float:
     entries = deck_entries(snapshot)
     if not entries:

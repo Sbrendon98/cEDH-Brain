@@ -8,7 +8,6 @@ from cedh_brain.fieldstats import (
     entry_stats,
     is_reliable,
     meta_share,
-    play_rate,
     selection_gap,
     win_rate,
 )
@@ -59,14 +58,13 @@ def test_rates_use_their_stated_formulas():
     assert conversion_score(stats) == 120.0
 
 
-def test_commander_entries_and_play_rate_from_a_snapshot(tmp_path):
+def test_commander_entries_and_meta_share_from_a_snapshot(tmp_path):
     snapshot = Snapshot(tmp_path / "s.jsonl.gz")
     full = standing("a", KINNAN)
     with_card = Standing("b", "b", 0, 0, 0, (KINNAN,), (("Forest", "0c", 98), ("Sol Ring", "id", 1)))
     no_deck = Standing("c", "c", 0, 0, 0, (KINNAN,), None)
     snapshot.merge([tournament("t1", [full, with_card, no_deck, standing("d", OTHER)])])
     assert len(commander_entries(snapshot, KINNAN)) == 3
-    assert play_rate(snapshot, KINNAN, "Sol Ring") == (1, 2)
     assert meta_share(snapshot, KINNAN) == 0.75
 
 

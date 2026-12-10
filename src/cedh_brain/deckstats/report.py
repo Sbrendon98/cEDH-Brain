@@ -48,7 +48,10 @@ EDHTOP16_CREDIT = "Deck list from EDHTop16"
 MOXFIELD_CREDIT = "Deck list from Moxfield (through Commander Spellbook)"
 ARCHIDEKT_CREDIT = "Deck list from Archidekt (through Commander Spellbook)"
 NO_MAIN_DECK = "n/a (no cards in the main deck)"
-NO_COMMANDER = "no commander was found in the deck list, so Commander Spellbook was not asked"
+NO_COMMANDER = (
+    "no commander was found in the deck list (put it under a Commander heading or on its own line), "
+    "so Commander Spellbook was not asked"
+)
 ACCESS_TURNS = (1, 2, 3)
 _MISSING_TAIL = "left out of the exact counts, but counted in the hand-odds library"
 ALMOST_LISTED = 10
