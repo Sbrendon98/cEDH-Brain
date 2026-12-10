@@ -1,0 +1,237 @@
+from pathlib import Path
+
+import pytest
+
+from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, normalise_cards
+from cedh_brain.snapshot import DECK_SIZE, Snapshot, Standing, Tournament, front_face
+
+KINNAN = "Kinnan, Bonder Prodigy"
+OTHER = "Tymna the Weaver"
+SAMPLE = Path(__file__).parent / "fixtures" / "field" / "kinnan-sample.jsonl.gz"
+DAY = 86_400
+NOW = 1_800_000_000
+
+
+def deck(*names, fill="Forest"):
+    """A complete 100-card list: the named cards once each, Forest for the rest, plus one commander slot."""
+    cards = tuple((name, None, 1) for name in names)
+    return cards + ((fill, None, DECK_SIZE - 1 - len(names)),)
+
+
+def standing(player, commanders=(KINNAN,), record=(1, 0, 2), cards=None):
+    wins, draws, losses = record if record is not None else (None, None, None)
+    return Standing(player, player, wins, draws, losses, tuple(commanders), cards)
+
+
+def tournament(tid, standings, *, days_ago=0, top_cut=0, cut=(), cut_known=True):
+    return Tournament(tid, tid, NOW - days_ago * DAY, top_cut, tuple(standings), frozenset(cut), cut_known)
+
+
+def snapshot(*tournaments):
+    return Snapshot(Path("unused.jsonl.gz"), tournaments)
+
+
+def entry_of(field, player):
+    (match,) = [entry for entry in field.entries if entry.player_id == player]
+    return match
+
+
+def three_tournaments():
+    t1 = tournament(
+        "t1",
+        [
+            standing("a", cards=deck("Sol Ring")),
+            standing("b", cards=None),  # no decklist: excluded
+            standing("c", cards=(("Sol Ring", None, 1), ("Forest", None, 97))),  # 99 cards with the commander: excluded
+            standing("d", (OTHER,), cards=deck("Sol Ring")),  # other commander: excluded
+        ],
+        top_cut=0,
+    )
+    t2 = tournament(
+        "t2",
+        [standing("a", cards=deck("Mana Crypt")), standing("e", cards=deck("Mana Crypt")), standing("f", (OTHER,))],
+        top_cut=2,
+        cut={"a", "f"},
+    )
+    t3 = tournament(
+        "t3",
+        [standing("a", cards=deck("Mana Vault"), record=None), standing("g", cards=deck("Mana Vault"))],
+        top_cut=2,
+        cut={"g"},
+        cut_known=False,
+    )
+    return snapshot(t1, t2, t3)
+
+
+def test_only_entries_with_a_complete_deck_of_the_commander_enter_the_field():
+    field = build_field(three_tournaments(), KINNAN)
+    assert [(entry.tid, entry.player_id) for entry in field.entries] == [
+        ("t1", "a"),
+        ("t2", "a"),
+        ("t2", "e"),
+        ("t3", "a"),
+        ("t3", "g"),
+    ]
+    assert len(field) == 5
+    assert field.commanders == (KINNAN,)
+
+
+def test_a_commander_is_matched_by_its_front_face():
+    field = build_field(three_tournaments(), KINNAN + " // Back Side")
+    assert len(field) == 5
+    assert field.commanders == (KINNAN,)
+
+
+def test_top_cut_zero_gives_no_cut_outcome():
+    t1_entries = [entry for entry in build_field(three_tournaments(), KINNAN).entries if entry.tid == "t1"]
+    assert t1_entries and all(entry.cut is None for entry in t1_entries)
+
+
+def test_known_cut_marks_players_in_it_true_and_the_rest_false():
+    field = build_field(three_tournaments(), KINNAN)
+    by_key = {(entry.tid, entry.player_id): entry.cut for entry in field.entries}
+    assert by_key[("t2", "a")] is True
+    assert by_key[("t2", "e")] is False
+
+
+def test_unknown_cut_gives_no_cut_outcome_even_for_a_player_listed_in_it():
+    field = build_field(three_tournaments(), KINNAN)
+    by_key = {(entry.tid, entry.player_id): entry.cut for entry in field.entries}
+    assert by_key[("t3", "g")] is None  # g is in cut_player_ids, but the tournament's cut is not known
+    assert by_key[("t3", "a")] is None
+
+
+def test_the_record_start_time_and_tournament_size_are_carried():
+    field = build_field(three_tournaments(), KINNAN)
+    first, third = field.entries[0], field.entries[4]
+    assert (first.wins, first.draws, first.losses) == (1, 0, 2)
+    assert first.started_at == NOW
+    assert first.tournament_size == 4  # all four standings of t1, whatever their decks
+    assert entry_of(field, "e").tournament_size == 3
+    last = [e for e in field.entries if (e.tid, e.player_id) == ("t3", "a")][0]
+    assert (last.wins, last.draws, last.losses) == (None, None, None)
+    assert third.tournament_size == 2
+
+
+def test_cards_are_front_faces_without_basics_or_the_commander():
+    snap = snapshot(tournament("t1", [standing("a", cards=deck("Sol Ring", fill="Island"))]))
+    (entry,) = build_field(snap, KINNAN).entries
+    assert entry.cards == frozenset({"Sol Ring"})
+
+
+def test_since_days_keeps_only_the_window_before_the_newest_tournament():
+    snap = snapshot(
+        tournament("old", [standing("a", cards=deck("Sol Ring"))], days_ago=200),
+        tournament("mid", [standing("b", cards=deck("Sol Ring"))], days_ago=100),
+        tournament("new", [standing("c", cards=deck("Sol Ring"))], days_ago=0),
+    )
+    field = build_field(snap, KINNAN, since_days=180)
+    assert [entry.tid for entry in field.entries] == ["mid", "new"]
+    assert field.window_days == 180
+    assert field.snapshot_span == (NOW - 100 * DAY, NOW)
+    wide = build_field(snap, KINNAN, since_days=None)
+    assert [entry.tid for entry in wide.entries] == ["old", "mid", "new"]
+    assert wide.window_days is None
+    assert wide.snapshot_span == (NOW - 200 * DAY, NOW)
+
+
+def test_default_window_is_180_days():
+    snap = snapshot(
+        tournament("old", [standing("a", cards=deck("Sol Ring"))], days_ago=181),
+        tournament("new", [standing("b", cards=deck("Sol Ring"))], days_ago=0),
+    )
+    field = build_field(snap, KINNAN)
+    assert [entry.tid for entry in field.entries] == ["new"]
+    assert field.window_days == 180
+
+
+def test_a_commander_nobody_played_gives_an_empty_field_not_an_error():
+    field = build_field(three_tournaments(), "Nobody the Unplayed")
+    assert field.entries == ()
+    assert len(field) == 0
+    assert field.snapshot_span is not None
+    assert build_field(snapshot(), KINNAN).snapshot_span is None
+
+
+def test_a_partner_pair_counts_in_the_field_of_each_name():
+    snap = snapshot(tournament("t1", [standing("a", (KINNAN, OTHER), cards=tuple(deck("Sol Ring")[:-1]) + (("Forest", None, 97),))]))
+    assert len(build_field(snap, KINNAN)) == 1
+    assert len(build_field(snap, OTHER)) == 1
+    assert build_field(snap, OTHER).commanders == (OTHER,)
+
+
+def test_normalise_maps_both_spellings_of_a_card_to_one_name():
+    names = ["Esika, God of the Tree // The Prismatic Bridge", "Esika, God of the Tree", "Sol Ring"]
+    assert normalise_cards(names) == frozenset({"Esika, God of the Tree", "Sol Ring"})
+
+
+def test_normalise_drops_every_basic_land_and_keeps_names_that_only_contain_one():
+    names = [
+        "Forest", "Island", "Swamp", "Mountain", "Plains", "Wastes",
+        "Snow-Covered Forest", "Snow-Covered Island", "Snow-Covered Swamp",
+        "Snow-Covered Mountain", "Snow-Covered Plains", "Snow-Covered Wastes",
+        "Great Forest Druid", "Island of Wak-Wak", "Sol Ring",
+    ]  # fmt: skip
+    assert normalise_cards(names) == frozenset({"Great Forest Druid", "Island of Wak-Wak", "Sol Ring"})
+    assert len(BASIC_LANDS) == 12
+
+
+def test_normalise_drops_the_commander_on_its_front_face():
+    names = [KINNAN + " // Whatever", "Sol Ring"]
+    assert normalise_cards(names, commander=KINNAN) == frozenset({"Sol Ring"})
+    assert normalise_cards(names) == frozenset({KINNAN, "Sol Ring"})
+
+
+def test_a_card_with_quantity_two_is_one_name():
+    assert normalise_cards(["Sol Ring", "Sol Ring"]) == frozenset({"Sol Ring"})
+
+
+def test_the_field_entry_and_field_are_immutable():
+    entry = FieldEntry("t", "p", frozenset(), None, None, None, None, None, 1)
+    with pytest.raises(AttributeError):
+        entry.wins = 1
+    with pytest.raises(AttributeError):
+        CommanderField((KINNAN,), (), None, None).window_days = 3
+
+
+# The saved sample: Snapshot(path) holds 289 real Kinnan entries in 283 tournaments (measured: 289 entries, 283
+# tournaments, 257 tournaments with a known top cut, 260 players, 263 entries in those tournaments).
+@pytest.fixture(scope="module")
+def sample_field():
+    return build_field(Snapshot(SAMPLE), KINNAN, since_days=None)
+
+
+def test_sample_has_the_measured_number_of_entries_and_tournaments(sample_field):
+    assert len(sample_field) == 289
+    assert len({entry.tid for entry in sample_field.entries}) == 283
+    assert len({entry.player_id for entry in sample_field.entries}) == 260
+    assert sum(entry.cut is not None for entry in sample_field.entries) == 263
+
+
+def test_sample_window_of_180_days_keeps_every_entry():
+    assert len(build_field(Snapshot(SAMPLE), KINNAN)) == 289  # the sample was drawn from exactly that window
+
+
+def test_sample_cards_never_hold_the_commander_or_a_basic_land(sample_field):
+    for entry in sample_field.entries:
+        assert KINNAN not in entry.cards
+        assert not entry.cards & BASIC_LANDS
+        assert "Forest" not in entry.cards
+
+
+def test_sample_raw_names_do_use_both_spellings_so_the_check_below_means_something():
+    raw = {name for t in Snapshot(SAMPLE).tournaments() for s in t.standings for name, _, _ in s.cards or ()}
+    assert any(" // " in name for name in raw)
+    assert any(front_face(name) in raw for name in raw if " // " in name)
+
+
+def test_sample_normalised_names_have_no_pair_differing_only_by_a_back_face(sample_field):
+    names = {name for entry in sample_field.entries for name in entry.cards}
+    assert names
+    assert not [name for name in names if " // " in name]
+    assert not [name for name in names for other in names if other.startswith(name + " // ")]
+
+
+def test_sample_deck_sizes_are_plausible(sample_field):
+    # 99 main-deck cards minus the basics the deck plays: always under 99, and well above zero
+    assert all(30 < len(entry.cards) <= 99 for entry in sample_field.entries)
