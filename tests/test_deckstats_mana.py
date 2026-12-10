@@ -1,7 +1,13 @@
+import json
+from pathlib import Path
+
 import pytest
 
+from cedh_brain.cards.store import CardData
 from cedh_brain.deckstats.mana import mana_analysis, pips
 from tests.helpers import card, resolved_card, resolved_deck
+
+FIXTURES = Path(__file__).parent / "fixtures" / "scryfall"
 
 
 @pytest.mark.parametrize(
@@ -178,3 +184,38 @@ def test_an_empty_deck_has_zero_pips_and_no_shares():
     assert result.source_share == {"W": None, "U": None, "B": None, "R": None, "G": None}
     assert result.free_spell_pips == {}
     assert result.missing == ()
+
+
+def test_free_spell_pips_counts_the_pips_on_free_cards_only():
+    force_of_will = CardData.from_scryfall(
+        json.loads((FIXTURES / "force-of-will.json").read_text())
+    )
+    deck = resolved_deck(
+        cards=(
+            resolved_card("Force of Will", data=force_of_will),
+            resolved_card(
+                "Counterspell",
+                data=card(
+                    "Counterspell",
+                    mana_cost="{U}{U}",
+                    type_line="Instant",
+                    oracle_text="Counter target spell.",
+                ),
+            ),
+        )
+    )
+
+    result = mana_analysis(deck)
+
+    assert result.free_spell_pips == {"U": 2}
+
+
+def test_free_spell_pips_multiplies_by_quantity():
+    force_of_will = CardData.from_scryfall(
+        json.loads((FIXTURES / "force-of-will.json").read_text())
+    )
+    deck = resolved_deck(cards=(resolved_card("Force of Will", 2, data=force_of_will),))
+
+    assert mana_analysis(deck).free_spell_pips == {"U": 4}
+
+

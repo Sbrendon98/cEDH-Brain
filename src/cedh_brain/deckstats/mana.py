@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 from cedh_brain.cards.resolve import ResolvedDeck
+from cedh_brain.deckstats.tags import is_free
 
 COLORS = ("W", "U", "B", "R", "G")
 _SYMBOL = re.compile(r"\{([^}]*)\}")
@@ -86,6 +87,18 @@ def _share(counts: dict[str, int]) -> dict[str, float | None]:
     return {color: counts[color] / total if total else None for color in COLORS}
 
 
+def _free_spell_pips(deck: ResolvedDeck) -> dict[str, int]:
+    """Pips on main-deck cards tagged free (either set), sparse by color."""
+    totals: dict[str, int] = {}
+    for resolved in deck.cards:
+        data = resolved.data
+        if data is None or not is_free(data):
+            continue
+        for color, count in pips(data.front_mana_cost).items():
+            totals[color] = totals.get(color, 0) + count * resolved.entry.quantity
+    return totals
+
+
 @dataclass(frozen=True)
 class ManaAnalysis:
     pips: dict[str, int]
@@ -116,6 +129,6 @@ def mana_analysis(deck: ResolvedDeck) -> ManaAnalysis:
         commander_pips=_commander_pips(deck),
         hybrid_cards=hybrid_cards,
         lands_without_production=without_production,
-        free_spell_pips={},
+        free_spell_pips=_free_spell_pips(deck),
         missing=deck.missing,
     )
