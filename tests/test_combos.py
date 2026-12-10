@@ -306,3 +306,26 @@ def test_compare_combos_splits_the_ids_and_keeps_every_combo():
     assert len(comparison.by_id) == 16
     assert comparison.by_id["129-4131"] is first.included[0]
     assert comparison.by_id[extra.id] is extra
+
+
+def test_an_unexpected_response_is_its_own_kind_of_value_error():
+    from cedh_brain.combos import UnexpectedComboResponse
+
+    assert issubclass(UnexpectedComboResponse, ValueError)
+    with pytest.raises(UnexpectedComboResponse):
+        parse_combos({"count": 3}, RETRIEVED)
+
+
+def test_a_response_that_is_not_an_object_is_an_unexpected_response(tmp_path):
+    from cedh_brain.combos import UnexpectedComboResponse
+
+    deck = Deck(commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander", tags=None),), cards=())
+    with pytest.raises(UnexpectedComboResponse, match="unexpected Commander Spellbook response"):
+        find_combos(deck, tmp_path, lambda url, headers, body=None: b"[1]")
+
+
+def test_numbers_that_are_not_finite_are_left_out_not_a_crash():
+    payload = json.loads('{"results": {"included": [{"id": "1", "popularity": 1e999, "manaValueNeeded": NaN}]}}')
+    combo = parse_combos(payload, RETRIEVED).included[0]
+    assert combo.popularity is None
+    assert combo.mana_value_needed is None

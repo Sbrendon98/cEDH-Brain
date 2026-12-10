@@ -1,8 +1,12 @@
 """Card data from Scryfall, saved locally so each card is fetched once."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import http.client
 import json
+import os
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -109,8 +113,9 @@ class CardDataError(Exception):
 
 
 # URLError and HTTPError are OSErrors; JSONDecodeError and UnicodeDecodeError are ValueErrors;
-# valid JSON of the wrong shape raises KeyError, TypeError or AttributeError.
-_DAMAGED = (OSError, ValueError, KeyError, TypeError, AttributeError)
+# valid JSON of the wrong shape raises KeyError, TypeError or AttributeError; a truncated
+# response raises an http.client.HTTPException such as IncompleteRead.
+_DAMAGED = (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
 
 
 def _detail(error: Exception) -> str:
@@ -125,6 +130,10 @@ def _check_record(record) -> None:
         CardData.from_scryfall(record["card"])
 
 
+def _announce(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
 class CardStore:
     def __init__(
         self,
@@ -132,15 +141,18 @@ class CardStore:
         fetch: Fetcher = default_fetch,
         wait: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        notify: Callable[[str], None] = _announce,
     ) -> None:
         self.cache_dir = cache_dir
         self.fetch = fetch
         self.wait = wait
         self.clock = clock
+        self.notify = notify
         self._last_request: float | None = None
         self._on_disk: dict[str, dict] = {}
 
     def _read(self, name: str) -> dict | None:
+        """The saved record, or None when there is none or it is unusable (a fresh fetch replaces it)."""
         if name in self._on_disk:
             return self._on_disk[name]
         path = _cache_path(self.cache_dir, name)
@@ -150,8 +162,8 @@ class CardStore:
             record = json.loads(path.read_text())
             _check_record(record)
             record["retrieved_at"]
-        except _DAMAGED as error:
-            raise CardDataError(f"card cache file {path} is unusable: {_detail(error)}") from error
+        except _DAMAGED:
+            return None
         self._on_disk[name] = record
         return record
 
@@ -176,7 +188,9 @@ class CardStore:
         except urllib.error.HTTPError as error:
             if error.code != 429:
                 raise
-            self.wait(self._rate_limit_seconds(error))
+            seconds = self._rate_limit_seconds(error)
+            self.notify(f"Scryfall asked us to wait {seconds:g} seconds; waiting")
+            self.wait(seconds)
         try:
             return self._paced_fetch(url, headers, body)
         except urllib.error.HTTPError as error:
@@ -199,10 +213,14 @@ class CardStore:
 
     def _save(self, name: str, record: dict) -> None:
         path = _cache_path(self.cache_dir, name)
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         try:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(record))
+            temporary.write_text(json.dumps(record))
+            temporary.replace(path)
         except OSError as error:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
             raise CardDataError(f"card cache file {path} cannot be written: {_detail(error)}") from error
 
     def _download(self, name: str) -> dict:
@@ -264,9 +282,9 @@ class CardStore:
             record["retrieved_at"] = retrieved_at
             self._save(name, record)
             self._on_disk[name] = record
-        unanswered = [name for name in names if name not in records]
-        if unanswered:
-            raise CardDataError(f"Scryfall did not answer for {', '.join(unanswered)}")
+        for name in names:
+            if name not in records:
+                records[name] = self._download(name)
         return records
 
     def retrieved_at(self, name: str) -> str | None:

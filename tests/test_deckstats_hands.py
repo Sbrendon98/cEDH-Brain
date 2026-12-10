@@ -308,3 +308,17 @@ def test_color_access_for_a_color_the_deck_does_not_make_is_zero():
 def test_color_access_before_the_first_turn_raises():
     with pytest.raises(ValueError):
         color_access(color_deck(), "U", 0, on_the_play=True)
+
+
+def test_an_empty_main_deck_has_no_land_distribution_and_no_keepable_chance():
+    odds = hand_odds(resolved_deck())
+    assert (odds.library, odds.hand, odds.lands, odds.other_sources) == (0, 7, 0, 0)
+    assert odds.missing == ()
+    assert odds.distribution is None
+    assert odds.four_or_more is None
+    assert odds.keepable is None
+
+
+def test_one_card_is_enough_for_odds():
+    odds = hand_odds(resolved_deck(cards=(resolved_card("Forest", data=card("Forest", type_line="Basic Land — Forest", produced_mana=("G",))),)))
+    assert odds.distribution is not None and odds.keepable == 0.0

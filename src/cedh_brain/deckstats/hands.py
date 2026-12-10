@@ -157,9 +157,9 @@ class HandOdds:
     hand: int
     lands: int
     other_sources: int
-    distribution: dict[int, float]
-    four_or_more: float
-    keepable: float
+    distribution: dict[int, float] | None
+    four_or_more: float | None
+    keepable: float | None
     keepable_rule: str = field(default_factory=keepable_rule)
     land_rule: str = LAND_RULE
     basis: str = "exact"
@@ -196,8 +196,10 @@ def color_access(deck: ResolvedDeck, color: str, turn: int, on_the_play: bool) -
 
 
 def hand_odds(deck: ResolvedDeck) -> HandOdds:
-    """Land distribution, chance of four or more lands, and the keepable chance."""
+    """Land distribution, chance of four or more lands, and the keepable chance; none without a main deck."""
     pools = _pools(deck)
+    if pools.library == 0:
+        return HandOdds(0, DRAW_HAND, 0, 0, None, None, None, missing=pools.missing)
     distribution = land_count_distribution(pools.lands, pools.library, DRAW_HAND)
     return HandOdds(
         library=pools.library,

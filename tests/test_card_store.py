@@ -1,6 +1,8 @@
 import email.message
+import http.client
 import json
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -223,17 +225,6 @@ def write_cache(cache_dir, content):
     path = _cache_path(cache_dir, "Sol Ring")
     path.write_bytes(content if isinstance(content, bytes) else content.encode())
     return path
-
-
-@pytest.mark.parametrize(
-    "content",
-    ["{not json", b"\xff\xfe", "[1]", "{}", '{"found": true, "card": {}, "retrieved_at": "x"}', '{"found": false}'],
-    ids=["corrupt", "not utf-8", "list", "empty object", "card without a name", "no retrieval date"],
-)
-def test_a_damaged_cache_record_is_a_card_data_error_naming_the_file(cache_dir, content):
-    path = write_cache(cache_dir, content)
-    with pytest.raises(CardDataError, match=f"card cache file {path} is unusable"):
-        CardStore(cache_dir, SavedResponses([])).get("Sol Ring")
 
 
 def test_a_cache_directory_that_cannot_be_written_is_a_card_data_error(tmp_path):
@@ -554,14 +545,175 @@ def test_the_saved_response_in_a_shuffled_order_still_matches(cache_dir):
     assert found["Faeburrow Elder"].name == "Faeburrow Elder"
 
 
-def test_a_name_in_neither_list_is_a_card_data_error_and_its_answer_is_not_cached(cache_dir):
-    payload = {"object": "list", "not_found": [], "data": [scryfall_card("Sol Ring")]}
-    store = CardStore(cache_dir, Saved(payload))
-    with pytest.raises(CardDataError, match="Mana Crypt"):
+class BulkAndSingle:
+    """Answers the collection POST from one payload and each single-route GET by name: a card, a status, or an error."""
+
+    def __init__(self, bulk, single):
+        self.bulk = bulk
+        self.single = single
+        self.calls = []
+
+    def __call__(self, url, headers, body=None):
+        self.calls.append(url)
+        if body is not None:
+            return json.dumps(self.bulk).encode()
+        answer = self.single[urllib.parse.unquote(url.split("exact=")[1])]
+        if isinstance(answer, Exception):
+            raise answer
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "refused", None, None)
+        return json.dumps(answer).encode()
+
+
+SOL_RING_ONLY = {"object": "list", "not_found": [], "data": [scryfall_card("Sol Ring")]}
+
+
+def test_a_name_in_neither_list_is_asked_on_the_single_route_and_a_404_is_cached_as_not_found(cache_dir):
+    fetch = BulkAndSingle(SOL_RING_ONLY, {"Mana Crypt": 404})
+    store = CardStore(cache_dir, fetch)
+    found = store.get_many(["Sol Ring", "Mana Crypt"])
+    assert found["Sol Ring"].name == "Sol Ring" and found["Mana Crypt"] is None
+    assert len(fetch.calls) == 2
+    assert fetch.calls[1] == "https://api.scryfall.com/cards/named?exact=Mana%20Crypt"
+    record = json.loads(_cache_path(cache_dir, "Mana Crypt").read_text())
+    assert record["found"] is False and record["card"] is None and record["retrieved_at"]
+    assert store.get_many(["Sol Ring", "Mana Crypt"]) == found
+    assert store.get("Mana Crypt") is None
+    assert CardStore(cache_dir, BulkAndSingle({}, {})).get("Sol Ring").name == "Sol Ring"
+    assert len(fetch.calls) == 2
+
+
+def test_a_name_in_neither_list_that_the_single_route_finds_is_cached_as_found(cache_dir):
+    fetch = BulkAndSingle(SOL_RING_ONLY, {"Séance": scryfall_card("Seance")})
+    store = CardStore(cache_dir, fetch)
+    found = store.get_many(["Sol Ring", "Séance"])
+    assert found["Séance"].name == "Seance"
+    record = json.loads(_cache_path(cache_dir, "Séance").read_text())
+    assert record["found"] is True and record["name"] == "Séance"
+    assert store.get("Séance").name == "Seance"
+    assert len(fetch.calls) == 2
+
+
+def test_names_the_bulk_answer_covers_cost_no_single_request(cache_dir):
+    bulk = {"object": "list", "not_found": [{"name": "Nope"}], "data": [scryfall_card("Sol Ring")]}
+    fetch = BulkAndSingle(bulk, {})
+    found = CardStore(cache_dir, fetch).get_many(["Sol Ring", "Nope"])
+    assert found["Nope"] is None
+    assert len(fetch.calls) == 1
+
+
+def test_a_rate_limit_on_the_fallback_request_waits_retry_after_once_and_says_so(cache_dir):
+    time_ = FakeTime()
+    notes = []
+    fetch = Answers(json.dumps(SOL_RING_ONLY).encode(), rate_limited("u", "51"), json.dumps(scryfall_card("Mana Crypt")).encode())
+    store = CardStore(cache_dir, fetch, wait=time_.wait, clock=time_.clock, notify=notes.append)
+    found = store.get_many(["Sol Ring", "Mana Crypt"])
+    assert found["Mana Crypt"].name == "Mana Crypt"
+    assert 51.0 in time_.waits and len(fetch.calls) == 3
+    assert notes == ["Scryfall asked us to wait 51 seconds; waiting"]
+
+
+def test_two_rate_limits_on_the_fallback_stop_but_keep_what_the_bulk_answer_gave(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(json.dumps(SOL_RING_ONLY).encode(), rate_limited("u", "51"), rate_limited("u", "77"))
+    store = CardStore(cache_dir, fetch, wait=time_.wait, clock=time_.clock, notify=lambda message: None)
+    with pytest.raises(CardDataError, match="try again after 77 seconds"):
         store.get_many(["Sol Ring", "Mana Crypt"])
+    assert CardStore(cache_dir, Answers()).get("Sol Ring").name == "Sol Ring"
     assert not _cache_path(cache_dir, "Mana Crypt").exists()
-    assert store._read("Mana Crypt") is None
-    assert store.get_many(["Sol Ring"])["Sol Ring"].name == "Sol Ring"
+
+
+def test_a_failed_fallback_request_is_a_card_data_error_naming_the_card(cache_dir):
+    fetch = BulkAndSingle(SOL_RING_ONLY, {"Mana Crypt": 500})
+    with pytest.raises(CardDataError, match="Scryfall request for Mana Crypt failed"):
+        CardStore(cache_dir, fetch).get_many(["Sol Ring", "Mana Crypt"])
+
+
+def test_a_rate_limit_wait_is_announced_on_stderr_by_default(cache_dir, capsys):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u", "51"), sol_ring_bytes())
+    store_with(cache_dir, fetch, time_).get("Sol Ring")
+    assert capsys.readouterr().err == "Scryfall asked us to wait 51 seconds; waiting\n"
+
+
+def test_a_rate_limit_wait_is_announced_before_it_starts(cache_dir):
+    time_ = FakeTime()
+    events = []
+    fetch = Answers(rate_limited("u", "51"), sol_ring_bytes())
+
+    def wait(seconds):
+        events.append(("wait", seconds))
+        time_.wait(seconds)
+
+    store = CardStore(cache_dir, fetch, wait=wait, clock=time_.clock, notify=lambda message: events.append(("note", message)))
+    store.get("Sol Ring")
+    assert events == [("note", "Scryfall asked us to wait 51 seconds; waiting"), ("wait", 51.0)]
+
+
+def test_a_cache_file_is_written_whole_or_not_at_all(cache_dir, monkeypatch):
+    real = Path.write_text
+
+    def half(self, data, *args, **kwargs):
+        real(self, data[: len(data) // 2], *args, **kwargs)
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", half)
+    with pytest.raises(CardDataError, match="cannot be written"):
+        CardStore(cache_dir, SavedResponses([("cards/named", scryfall_card())])).get("Sol Ring")
+    assert list(cache_dir.iterdir()) == []
+
+
+def test_a_cache_file_that_cannot_be_moved_into_place_leaves_nothing_behind(cache_dir, monkeypatch):
+    def refuse(self, target):
+        raise OSError("cross-device")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(CardDataError, match="cannot be written"):
+        CardStore(cache_dir, SavedResponses([("cards/named", scryfall_card())])).get("Sol Ring")
+    assert list(cache_dir.iterdir()) == []
+
+
+def test_a_saved_card_is_one_file_with_no_temporary_left(cache_dir):
+    CardStore(cache_dir, SavedResponses([("cards/named", scryfall_card())])).get("Sol Ring")
+    assert [file.name for file in cache_dir.iterdir()] == [_cache_path(cache_dir, "Sol Ring").name]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", b"\xff\xfe", "[1]", "{}", '{"found": true, "card": {}, "retrieved_at": "x"}', '{"found": false}'],
+    ids=["corrupt", "not utf-8", "list", "empty object", "card without a name", "no retrieval date"],
+)
+def test_a_damaged_cache_record_is_a_miss_that_a_fresh_fetch_replaces(cache_dir, content):
+    path = write_cache(cache_dir, content)
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    assert CardStore(cache_dir, fetch).get("Sol Ring").name == "Sol Ring"
+    assert len(fetch.calls) == 1
+    assert json.loads(path.read_text())["found"] is True
+    assert CardStore(cache_dir, SavedResponses([])).get("Sol Ring").name == "Sol Ring"
+
+
+def test_a_damaged_cache_record_is_replaced_by_get_many_too(cache_dir):
+    path = write_cache(cache_dir, "{not json")
+    found = CardStore(cache_dir, CollectionFetcher([scryfall_card()])).get_many(["Sol Ring"])
+    assert found["Sol Ring"].name == "Sol Ring"
+    assert json.loads(path.read_text())["found"] is True
+
+
+def test_a_damaged_record_has_no_retrieval_date(cache_dir):
+    write_cache(cache_dir, "{not json")
+    assert CardStore(cache_dir, SavedResponses([])).retrieved_at("Sol Ring") is None
+
+
+@pytest.mark.parametrize("method", ["get", "get_many"])
+def test_a_truncated_scryfall_response_is_a_card_data_error_that_keeps_its_cause(cache_dir, method):
+    def truncated(url, headers, body=None):
+        raise http.client.IncompleteRead(b"{")
+
+    store = CardStore(cache_dir, truncated)
+    with pytest.raises(CardDataError, match="Scryfall request for Sol Ring failed") as raised:
+        store.get("Sol Ring") if method == "get" else store.get_many(["Sol Ring"])
+    assert isinstance(raised.value.__cause__, http.client.IncompleteRead)
+    assert not cache_dir.exists()
 
 
 @pytest.mark.parametrize(

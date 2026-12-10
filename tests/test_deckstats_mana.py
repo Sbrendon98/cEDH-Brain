@@ -135,7 +135,7 @@ def test_hybrid_symbols_count_once_per_color_and_list_the_card():
     assert result.hybrid_cards == ("Hybrid Charm",)
 
 
-def test_a_modal_double_faced_card_uses_its_spell_front_for_pips_but_all_faces_for_production():
+def test_a_modal_double_faced_card_with_a_land_back_counts_its_front_pips_but_is_no_mana_source():
     deck = resolved_deck(
         cards=(
             resolved_card(
@@ -157,7 +157,28 @@ def test_a_modal_double_faced_card_uses_its_spell_front_for_pips_but_all_faces_f
 
     assert result.pips == {"W": 0, "U": 0, "B": 0, "R": 2, "G": 0}
     assert result.land_sources == {"W": 0, "U": 0, "B": 0, "R": 0, "G": 0}
-    assert result.all_sources == {"W": 0, "U": 0, "B": 0, "R": 1, "G": 0}
+    assert result.all_sources == {"W": 0, "U": 0, "B": 0, "R": 0, "G": 0}
+    assert result.source_share == {color: None for color in "WUBRG"}
+
+
+def test_a_modal_double_faced_card_whose_back_is_not_a_land_is_still_a_mana_source():
+    deck = resolved_deck(
+        cards=(
+            resolved_card(
+                "Rock // Creature",
+                data=card(
+                    "Rock // Creature",
+                    mana_cost="{2}",
+                    type_line="Artifact // Creature",
+                    produced_mana=("R",),
+                    layout="modal_dfc",
+                    front_type_line="Artifact",
+                ),
+            ),
+        ),
+    )
+
+    assert mana_analysis(deck).all_sources == {"W": 0, "U": 0, "B": 0, "R": 1, "G": 0}
 
 
 def test_missing_cards_are_excluded_and_listed():

@@ -24,6 +24,10 @@ UNEXPECTED = "unexpected Commander Spellbook response"
 RETRY_FALLBACK_SECONDS = 1.0
 
 
+class UnexpectedComboResponse(ValueError):
+    """Commander Spellbook answered with something other than a find-my-combos result."""
+
+
 def wait(seconds: float) -> None:
     """Pause after a rate limit; tests replace this so nothing sleeps."""
     time.sleep(seconds)
@@ -77,7 +81,7 @@ def _optional_int(value) -> int | None:
         return None
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -117,7 +121,7 @@ def parse_combos(payload: dict, retrieved_at: str) -> ComboReport:
     """Read one saved find-my-combos response; missing optional fields stay empty."""
     results = payload.get("results") if isinstance(payload, dict) else None
     if not isinstance(results, dict):
-        raise ValueError(UNEXPECTED)
+        raise UnexpectedComboResponse(UNEXPECTED)
     return ComboReport(
         included=tuple(_combo(variant) for variant in _variants(results.get("included"))),
         almost_included=tuple(_combo(variant) for variant in _variants(results.get("almostIncluded"))),
@@ -188,7 +192,7 @@ def _post(fetch: Fetcher, body: dict) -> dict:
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ImportFailed("Commander Spellbook did not return JSON for the combos.") from error
     if not isinstance(payload, dict):
-        raise ValueError(UNEXPECTED)
+        raise UnexpectedComboResponse(UNEXPECTED)
     return payload
 
 

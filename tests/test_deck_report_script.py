@@ -207,15 +207,12 @@ def test_a_bug_in_the_store_or_the_analysis_is_not_reported_as_card_data(monkeyp
         script.main([str(deck_file)])
 
 
-def test_a_corrupt_card_cache_is_reported_as_card_data(tmp_path, capsys):
-    cache_card(tmp_path, "{not json")
-    fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: card cache file")
-
-
-@pytest.mark.parametrize("saved", ["[1]", "{}", '{"found": true, "card": {}}'])
-def test_a_card_cache_with_the_wrong_shape_is_reported_as_card_data(tmp_path, capsys, saved):
+@pytest.mark.parametrize("saved", ["{not json", "[1]", "{}", '{"found": true, "card": {}}'])
+def test_a_damaged_card_cache_is_refetched_and_the_report_prints(tmp_path, capsys, saved):
     cache_card(tmp_path, saved)
-    fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: card cache file")
+    assert script.main([str(one_card_file(tmp_path))]) == 0
+    assert "banned: Sol Ring" in capsys.readouterr().out
+    assert json.loads(_cache_path(tmp_path / "data" / "cards", "Sol Ring").read_text())["found"] is True
 
 
 def test_a_failed_scryfall_request_is_reported_as_card_data(tmp_path, monkeypatch, capsys):

@@ -478,11 +478,25 @@ def test_a_modal_card_with_a_land_back_is_not_ramp_by_produced_mana():
     assert "ramp" not in categories(modal)
 
 
-def test_a_modal_card_with_a_land_back_is_still_ramp_when_its_front_text_adds_mana():
+def test_a_modal_card_with_a_land_back_is_not_ramp_by_its_text_either():
     modal = card(
         "Rock // Land",
         mana_cost="{2}",
         type_line="Artifact // Land",
+        oracle_text="{T}: Add {C}.",
+        layout="modal_dfc",
+        front_type_line="Artifact",
+        produced_mana=("C",),
+    )
+
+    assert categories(modal) == ()
+
+
+def test_a_modal_card_whose_back_is_not_a_land_is_still_ramp_from_its_text():
+    modal = card(
+        "Rock // Creature",
+        mana_cost="{2}",
+        type_line="Artifact // Creature",
         oracle_text="{T}: Add {C}.",
         layout="modal_dfc",
         front_type_line="Artifact",

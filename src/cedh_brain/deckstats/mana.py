@@ -76,7 +76,7 @@ def _sources(deck: ResolvedDeck) -> tuple[dict[str, int], dict[str, int], tuple[
                 without_production.append(resolved.entry.name)
             for color in _colors_of(data):
                 lands[color] += quantity
-        else:
+        elif not data.back_is_land:
             for color in _colors_of(data):
                 others[color] += quantity
     return lands, others, tuple(without_production)

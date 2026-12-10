@@ -9,10 +9,18 @@ import pytest
 from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
+from cedh_brain.combos import UnexpectedComboResponse
 from cedh_brain.deckstats import report as report_module
 from cedh_brain.deckstats.hands import hand_odds
 from cedh_brain.deckstats.profile import PLAY_STYLE_RULES
-from cedh_brain.deckstats.report import CARD_CREDIT, EDHTOP16_CREDIT, deck_report, percent
+from cedh_brain.deckstats.report import (
+    ARCHIDEKT_CREDIT,
+    CARD_CREDIT,
+    EDHTOP16_CREDIT,
+    MOXFIELD_CREDIT,
+    deck_report,
+    percent,
+)
 from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import legality_warnings
@@ -482,3 +490,82 @@ def test_no_almost_included_combos_print_no_section_lines(tmp_path):
 def test_to_dict_keeps_every_almost_included_combo(tmp_path):
     data = with_almost(tmp_path, 25).to_dict()
     assert [combo["id"] for combo in data["combos"]["almost_included"]] == [f"a-{n}" for n in range(25)]
+
+
+def test_an_internal_value_error_in_the_combo_step_is_not_reported_as_unavailable_combos(tmp_path, monkeypatch):
+    def broken(*args, **kwargs):
+        raise ValueError("a bug")
+
+    monkeypatch.setattr(report_module, "find_combos", broken)
+    with pytest.raises(ValueError, match="a bug"):
+        report_for(tmp_path)
+
+
+def test_an_unexpected_combo_response_is_reported_as_unavailable_combos(tmp_path, monkeypatch):
+    def refused(*args, **kwargs):
+        raise UnexpectedComboResponse("unexpected Commander Spellbook response")
+
+    monkeypatch.setattr(report_module, "find_combos", refused)
+    assert lines_of(report_for(tmp_path), "Combos") == ["Combos unavailable: unexpected Commander Spellbook response"]
+
+
+# credits
+
+
+def test_the_combo_credit_needs_a_combo_report(tmp_path):
+    assert report_for(tmp_path / "a").credits == (CARD_CREDIT, COMBO_CREDIT)
+    assert report_for(tmp_path / "b", source=NO_COMMANDER_TEXT).credits == (CARD_CREDIT,)
+    failed = report_for(tmp_path / "c", fetch=Fetcher(error=ImportFailed("no route")))
+    assert failed.credits == (CARD_CREDIT,)
+
+
+def test_a_cached_combo_report_is_credited_even_when_no_request_is_made(tmp_path):
+    report_for(tmp_path)
+    offline = Fetcher(error=ImportFailed("no route"))
+    report = report_for(tmp_path, fetch=offline)
+    assert offline.combo_calls() == []
+    assert report.credits == (CARD_CREDIT, COMBO_CREDIT)
+
+
+def spellbook_fetch(url, headers, body=None):
+    if "card-list-from-url" in url:
+        return json.dumps(
+            {
+                "commanders": [{"card": "Kinnan, Bonder Prodigy", "quantity": 1}],
+                "main": [{"card": "Sol Ring", "quantity": 1}],
+            }
+        ).encode()
+    return COMBOS
+
+
+@pytest.mark.parametrize(
+    "link, credit",
+    [
+        ("https://www.moxfield.com/decks/abc", MOXFIELD_CREDIT),
+        ("https://archidekt.com/decks/123/kinnan", ARCHIDEKT_CREDIT),
+    ],
+)
+def test_a_moxfield_or_archidekt_deck_credits_its_site_through_spellbook(tmp_path, link, credit):
+    report = report_for(tmp_path, source=link, fetch=spellbook_fetch)
+    assert report.credits == (CARD_CREDIT, COMBO_CREDIT, credit)
+    assert MOXFIELD_CREDIT == "Deck list from Moxfield (through Commander Spellbook)"
+    assert ARCHIDEKT_CREDIT == "Deck list from Archidekt (through Commander Spellbook)"
+
+
+def test_a_deck_that_came_from_another_host_through_spellbook_gets_no_site_credit(tmp_path, monkeypatch):
+    deck = load_deck("1 Sol Ring\n")
+    monkeypatch.setattr(report_module, "load_deck", lambda source, fetch: replace(deck, source_url="https://example.com/x", importer="spellbook"))
+    assert report_for(tmp_path, source="x").credits == (CARD_CREDIT,)
+
+
+# an empty main deck
+
+
+def test_a_commander_only_list_prints_no_hand_chances(tmp_path):
+    report = report_for(tmp_path, source="// Commander\n1 Kinnan, Bonder Prodigy\n")
+    lines = lines_of(report, "Opening hands")
+    for start in ("Lands in a 7-card opening hand:", "Four or more lands:", "Keepable hand:"):
+        assert line_starting(lines, start).endswith("n/a (no cards in the main deck)")
+    assert not any("0.0%" in line for line in lines)
+    data = report.to_dict()["hands"]
+    assert data["keepable"] is None and data["distribution"] is None and data["four_or_more"] is None

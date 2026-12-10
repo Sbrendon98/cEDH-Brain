@@ -3,11 +3,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, is_dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from cedh_brain.cards.resolve import ResolvedDeck, resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
-from cedh_brain.combos import Combo, ComboReport, find_combos
+from cedh_brain.combos import Combo, ComboReport, UnexpectedComboResponse, find_combos
 from cedh_brain.deckstats.composition import Composition, composition
 from cedh_brain.deckstats.hands import (
     COLOR_RULE,
@@ -44,6 +45,9 @@ from cedh_brain.legality import LegalityWarning, legality_warnings
 
 CARD_CREDIT = "Card data from Scryfall"
 EDHTOP16_CREDIT = "Deck list from EDHTop16"
+MOXFIELD_CREDIT = "Deck list from Moxfield (through Commander Spellbook)"
+ARCHIDEKT_CREDIT = "Deck list from Archidekt (through Commander Spellbook)"
+NO_MAIN_DECK = "n/a (no cards in the main deck)"
 NO_COMMANDER = "no commander was found in the deck list, so Commander Spellbook was not asked"
 ACCESS_TURNS = (1, 2, 3)
 _MISSING_TAIL = "left out of the exact counts, but counted in the hand-odds library"
@@ -268,15 +272,27 @@ def _access_lines(report: DeckReport) -> list[str]:
     return lines + [COLOR_RULE] if lines else lines
 
 
-def _hands_lines(report: DeckReport) -> list[str]:
-    odds = report.hands
+def _chance_lines(odds: HandOdds) -> list[str]:
+    if odds.distribution is None:
+        return [
+            f"Lands in a {odds.hand}-card opening hand: {NO_MAIN_DECK}",
+            f"Four or more lands: {NO_MAIN_DECK}",
+            f"Keepable hand: {NO_MAIN_DECK}",
+        ]
     sample = f"{odds.hand}-card hand from {_plural(odds.library, 'card')}"
     return [
-        f"Library: {_plural(odds.library, 'card')}, {_plural(odds.lands, 'land')} and "
-        f"{_plural(odds.other_sources, 'other mana source')} (exact)",
         f"Lands in a {odds.hand}-card opening hand: {_distribution_text(odds)} (hypergeometric, {sample}, exact)",
         f"Four or more lands: {percent(odds.four_or_more)} ({sample}, exact)",
         f"Keepable hand: {percent(odds.keepable)} ({sample}; rule: {odds.keepable_rule})",
+    ]
+
+
+def _hands_lines(report: DeckReport) -> list[str]:
+    odds = report.hands
+    return [
+        f"Library: {_plural(odds.library, 'card')}, {_plural(odds.lands, 'land')} and "
+        f"{_plural(odds.other_sources, 'other mana source')} (exact)",
+        *_chance_lines(odds),
         odds.land_rule,
         *_access_lines(report),
     ]
@@ -504,7 +520,7 @@ def _load_combos(deck, combo_cache: Path, fetch, refresh: bool) -> tuple[ComboRe
         return None, NO_COMMANDER
     try:
         return find_combos(deck, combo_cache, fetch, refresh), None
-    except (ImportFailed, ValueError) as error:
+    except (ImportFailed, UnexpectedComboResponse) as error:
         return None, str(error)
 
 
@@ -517,9 +533,21 @@ def _accesses(resolved: ResolvedDeck) -> tuple[ColorAccess, ...]:
     return tuple(access for access in found if access.all_sources > 0)
 
 
-def _credits(importer: str | None) -> tuple[str, ...]:
-    credits = (CARD_CREDIT, COMBO_CREDIT)
-    return credits + (EDHTOP16_CREDIT,) if importer == "edhtop16" else credits
+_SPELLBOOK_SITES = (("moxfield.com", MOXFIELD_CREDIT), ("archidekt.com", ARCHIDEKT_CREDIT))
+
+
+def _site_credit(deck) -> tuple[str, ...]:
+    if deck.importer == "edhtop16":
+        return (EDHTOP16_CREDIT,)
+    if deck.importer != "spellbook":
+        return ()
+    host = (urlparse(deck.source_url or "").hostname or "").lower()
+    return tuple(credit for site, credit in _SPELLBOOK_SITES if host == site or host.endswith("." + site))
+
+
+def _credits(deck, combos: ComboReport | None) -> tuple[str, ...]:
+    """Credit each source that gave data: combos only when a combo report exists."""
+    return (CARD_CREDIT, *((COMBO_CREDIT,) if combos is not None else ()), *_site_credit(deck))
 
 
 def deck_report(
@@ -549,5 +577,5 @@ def deck_report(
         facts=facts,
         speed=None if combos is None else combo_speed(combos, resolved),
         style=None if combos is None else play_style(facts),
-        credits=_credits(deck.importer),
+        credits=_credits(deck, combos),
     )

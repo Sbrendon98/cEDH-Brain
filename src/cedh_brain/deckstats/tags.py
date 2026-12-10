@@ -177,12 +177,12 @@ def _ramp_clause(text: str) -> str | None:
 
 
 def _ramp_tag(card: CardData) -> Tag | None:
-    if card.is_land:
+    if card.is_land or card.back_is_land:
         return None
     clause = _ramp_clause(card.oracle_text)
     if clause is not None:
         return Tag(RAMP, clause)
-    if card.produced_mana and not card.back_is_land:
+    if card.produced_mana:
         return Tag(RAMP, "produces " + ", ".join(card.produced_mana))
     return None
 
