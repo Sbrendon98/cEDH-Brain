@@ -67,6 +67,11 @@ def test_a_body_that_is_not_json_raises():
         import_deck_url("https://moxfield.com/decks/html", returning(b"<html>Not a deck</html>"))
 
 
+def test_a_body_that_is_not_utf8_raises():
+    with pytest.raises(ImportFailed, match="moxfield.com/decks/binary"):
+        import_deck_url("https://moxfield.com/decks/binary", returning(b"\xff\xfe\x00\x00\xff"))
+
+
 def test_a_body_missing_main_raises():
     with pytest.raises(ImportFailed):
         import_deck_url("https://moxfield.com/decks/partial", SavedResponse({"commanders": []}))

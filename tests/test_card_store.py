@@ -104,3 +104,33 @@ def test_a_double_faced_card_keeps_both_faces():
     assert card.oracle_text == first["oracle_text"] + "\n" + second["oracle_text"]
     assert card.image_uri == first["image_uris"]["normal"]
     assert card.color_identity == ("B", "G", "R", "U", "W")
+
+
+def test_an_adventure_card_keeps_its_top_level_image():
+    data = {
+        "name": "Bonecrusher Giant // Stomp",
+        "mana_cost": None,
+        "cmc": 3,
+        "type_line": "Creature — Giant // Instant — Adventure",
+        "oracle_text": None,
+        "color_identity": ["R"],
+        "legalities": {"commander": "legal"},
+        "card_faces": [
+            {
+                "name": "Bonecrusher Giant",
+                "mana_cost": "{2}{R}",
+                "type_line": "Creature — Giant",
+                "oracle_text": "Whenever this creature becomes the target of a spell, it deals 2 damage to that spell's controller.",
+            },
+            {
+                "name": "Stomp",
+                "mana_cost": "{1}{R}",
+                "type_line": "Instant — Adventure",
+                "oracle_text": "Damage can't be prevented this turn. Stomp deals 2 damage to any target.",
+            },
+        ],
+        "image_uris": {"normal": "https://example.test/bonecrusher.jpg"},
+    }
+    card = CardData.from_scryfall(data)
+    assert card.mana_cost == "{2}{R}"
+    assert card.image_uri == "https://example.test/bonecrusher.jpg"

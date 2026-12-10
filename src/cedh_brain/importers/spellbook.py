@@ -28,7 +28,7 @@ def import_deck_url(url: str, fetch: Fetcher = default_fetch) -> Deck:
         raise ImportFailed(f"Commander Spellbook could not load {url}: {error.reason}.") from error
     try:
         payload = json.loads(body)
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise ImportFailed(f"Commander Spellbook did not return JSON for {url}.") from error
     if not isinstance(payload, dict) or "commanders" not in payload or "main" not in payload:
         raise ImportFailed(f"Commander Spellbook returned an unexpected deck for {url}.")

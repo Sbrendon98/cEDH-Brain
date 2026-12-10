@@ -36,7 +36,7 @@ class CardData:
         if faces:
             mana_cost = faces[0].get("mana_cost") or ""
             oracle_text = "\n".join(face.get("oracle_text") or "" for face in faces)
-            image_uri = (faces[0].get("image_uris") or {}).get("normal")
+            image_uri = (faces[0].get("image_uris") or data.get("image_uris") or {}).get("normal")
         else:
             mana_cost = data.get("mana_cost") or ""
             oracle_text = data.get("oracle_text") or ""

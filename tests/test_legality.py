@@ -138,6 +138,20 @@ def test_two_partner_commanders_pair():
     assert "pairing" not in kinds(warnings)
 
 
+def test_two_friends_forever_commanders_pair():
+    a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Friends forever (You can have two commanders if both have friends forever.)")
+    b = card("Commander B", ("U",), "Legendary Creature — Human Wizard", "Friends forever (You can have two commanders if both have friends forever.)")
+    warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Commander B", b))), SavedCards({"Commander A": a, "Commander B": b}))
+    assert "pairing" not in kinds(warnings)
+
+
+def test_two_doctor_companions_pair():
+    a = card("Commander A", ("G",), "Legendary Creature — Time Lord Doctor", "Doctor's companion (You can have two commanders if the other is the Doctor.)")
+    b = card("Commander B", ("U",), "Legendary Creature — Time Lord Doctor", "Doctor's companion (You can have two commanders if the other is the Doctor.)")
+    warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Commander B", b))), SavedCards({"Commander A": a, "Commander B": b}))
+    assert "pairing" not in kinds(warnings)
+
+
 def test_a_commander_and_a_background_pair_with_no_commander_warning():
     warnings = legality_warnings(deck([], commanders=(("Wilson, Refined Grizzly", WILSON), ("Folk Hero", FOLK_HERO))), SavedCards({"Wilson, Refined Grizzly": WILSON, "Folk Hero": FOLK_HERO}))
     assert [kind for kind in kinds(warnings) if kind in ("commander", "pairing")] == []
