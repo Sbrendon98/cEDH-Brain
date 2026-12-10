@@ -1,0 +1,100 @@
+"""Card data from Scryfall, saved locally so each card is fetched once."""
+from __future__ import annotations
+
+import hashlib
+import json
+import time
+import urllib.error
+import urllib.parse
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Mapping
+
+from cedh_brain.fetch import USER_AGENT, fetch as default_fetch
+
+SCRYFALD_NAMED = "https://api.scryfall.com/cards/named?exact="
+MIN_SECONDS_BETWEEN_REQUESTS = 0.1
+
+Fetcher = Callable[[str, dict[str, str], bytes | None], bytes]
+
+
+@dataclass(frozen=True)
+class CardData:
+    name: str
+    mana_cost: str
+    cmc: float
+    type_line: str
+    oracle_text: str
+    color_identity: tuple[str, ...]
+    legalities: Mapping[str, str]
+    image_uri: str | None
+
+    @classmethod
+    def from_scryfall(cls, data: dict) -> "CardData":
+        return cls(
+            name=data["name"],
+            mana_cost=data.get("mana_cost", ""),
+            cmc=data.get("cmc", 0),
+            type_line=data.get("type_line", ""),
+            oracle_text=data.get("oracle_text", ""),
+            color_identity=tuple(data.get("color_identity", ())),
+            legalities=dict(data.get("legalities", {})),
+            image_uri=(data.get("image_uris") or {}).get("normal"),
+        )
+
+
+def _cache_path(cache_dir: Path, name: str) -> Path:
+    digest = hashlib.sha256(name.encode()).hexdigest()
+    return cache_dir / f"{digest}.json"
+
+
+class CardStore:
+    def __init__(self, cache_dir: Path, fetch: Fetcher = default_fetch) -> None:
+        self.cache_dir = cache_dir
+        self.fetch = fetch
+        self._last_request = 0.0
+        self._on_disk: dict[str, dict] = {}
+
+    def _read(self, name: str) -> dict | None:
+        if name in self._on_disk:
+            return self._on_disk[name]
+        path = _cache_path(self.cache_dir, name)
+        if not path.exists():
+            return None
+        record = json.loads(path.read_text())
+        self._on_disk[name] = record
+        return record
+
+    def _download(self, name: str) -> dict:
+        url = SCRYFALD_NAMED + urllib.parse.quote(name)
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        wait = MIN_SECONDS_BETWEEN_REQUESTS - (time.monotonic() - self._last_request)
+        if wait > 0:
+            time.sleep(wait)
+        self._last_request = time.monotonic()
+        try:
+            payload = json.loads(self.fetch(url, headers))
+            record = {"name": name, "found": True, "card": payload}
+        except urllib.error.HTTPError as error:
+            if error.code != 404:
+                raise
+            record = {"name": name, "found": False, "card": None}
+        record["retrieved_at"] = datetime.now(timezone.utc).isoformat()
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        _cache_path(self.cache_dir, name).write_text(json.dumps(record))
+        self._on_disk[name] = record
+        return record
+
+    def get(self, name: str) -> CardData | None:
+        record = self._read(name) or self._download(name)
+        return CardData.from_scryfall(record["card"]) if record["found"] else None
+
+    def retrieved_at(self, name: str) -> str | None:
+        record = self._read(name)
+        return record["retrieved_at"] if record else None
+
+    def refresh(self, name: str) -> None:
+        _cache_path(self.cache_dir, name).unlink(missing_ok=True)
+        self._on_disk.pop(name, None)
+        self._download(name)
