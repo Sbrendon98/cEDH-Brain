@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
 
-from cedh_brain.cards.store import CardData
+from cedh_brain.cards.resolve import resolve_deck
+from cedh_brain.cards.store import CardData, CardStore
 from cedh_brain.deck import CardEntry, Deck
 from cedh_brain.legality import legality_warnings
+from tests.scryfall_fakes import CollectionFetcher, scryfall_card
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scryfall"
 
@@ -29,8 +31,8 @@ class SavedCards:
     def __init__(self, cards):
         self.cards = cards
 
-    def get(self, name):
-        return self.cards.get(name)
+    def get_many(self, names):
+        return {name: self.cards.get(name) for name in names}
 
 
 KINNAN = card("Kinnan, Bonder Prodigy", ("G", "U"), "Legendary Creature — Human Artificer")
@@ -178,3 +180,28 @@ def test_a_total_other_than_100_is_warned_with_the_count():
 def test_warnings_are_never_an_exception_for_a_draft():
     draft = deck([("Made Up Card", 2)])
     assert legality_warnings(draft, SavedCards({"Kinnan, Bonder Prodigy": KINNAN})) is not None
+
+
+def test_legality_warnings_ask_scryfall_once_for_the_whole_deck_and_not_again_after_a_resolve(tmp_path):
+    names = [("Sol Ring", 1), ("Forest", 1), ("Counterspell", 1)]
+    pool = [scryfall_card("Kinnan, Bonder Prodigy"), *(scryfall_card(name) for name, _ in names)]
+    fetch = CollectionFetcher(pool)
+    store = CardStore(tmp_path / "cards", fetch)
+    the_deck = deck(names)
+    legality_warnings(the_deck, store)
+    assert len(fetch.calls) == 1
+    assert fetch.sent() == ["Kinnan, Bonder Prodigy", "Sol Ring", "Forest", "Counterspell"]
+    resolve_deck(the_deck, store)
+    legality_warnings(the_deck, store)
+    assert len(fetch.calls) == 1
+
+
+def test_legality_warnings_after_resolve_deck_make_no_request(tmp_path):
+    names = [("Sol Ring", 1), ("Nope", 1)]
+    fetch = CollectionFetcher([scryfall_card("Kinnan, Bonder Prodigy"), scryfall_card("Sol Ring")])
+    store = CardStore(tmp_path / "cards", fetch)
+    the_deck = deck(names)
+    resolve_deck(the_deck, store)
+    assert len(fetch.calls) == 1
+    legality_warnings(the_deck, store)
+    assert len(fetch.calls) == 1

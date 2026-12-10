@@ -124,7 +124,7 @@ def _copy_warnings(deck: Deck, known: dict[str, CardData | None], counts: dict[s
 
 
 def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
-    known = {entry.name: store.get(entry.name) for entry in deck.all_entries()}
+    known = store.get_many(entry.name for entry in deck.all_entries())
     counts = deck.quantities()
     warnings = _card_issues(deck, known, _commander_colors(deck, known))
     warnings.extend(_copy_warnings(deck, known, counts))

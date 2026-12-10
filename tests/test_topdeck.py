@@ -156,3 +156,20 @@ def test_a_second_gateway_error_is_not_hidden():
     client.wait = lambda seconds: None
     with pytest.raises(urllib.error.HTTPError):
         client.tournaments_between(1, 2)
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [("inf", "13"), ("nan", "13"), ("-5", "13"), ("100000", "300")])
+def test_an_unusable_or_huge_retry_after_falls_back_within_the_cap(capsys, retry_after, expected):
+    calls = []
+
+    def limited(url, headers, body=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(url, 429, "slow down", {"Retry-After": retry_after}, None)
+        return b"[]"
+
+    client = TopDeckClient("abc123", limited)
+    client.wait = lambda seconds: print(f"waited {seconds:g}")
+    client.tournaments_between(1, 2)
+    assert f"waited {expected}" in capsys.readouterr().out
+

@@ -8,7 +8,7 @@ import urllib.error
 
 from cedh_brain.cards.store import Fetcher
 from cedh_brain.fetch import USER_AGENT
-from cedh_brain.fetch import fetch as default_fetch
+from cedh_brain.fetch import fetch as default_fetch, retry_delay
 
 TOURNAMENTS_URL = "https://topdeck.gg/api/v2/tournaments"
 GAME = "Magic: The Gathering"
@@ -29,12 +29,7 @@ class TopDeckClient:
 
     @staticmethod
     def _retry_delay(headers) -> float:
-        retry_after = headers.get("Retry-After") if headers else None
-        try:
-            requested = float(retry_after)
-        except (TypeError, ValueError):
-            requested = SECONDS_BETWEEN_REQUESTS
-        return max(requested, SECONDS_BETWEEN_REQUESTS)
+        return retry_delay(headers, SECONDS_BETWEEN_REQUESTS)
 
     def tournaments_between(self, start: int, end: int, *, with_rounds: bool = False) -> list[dict]:
         body: dict = {"game": GAME, "format": "EDH", "start": start, "end": end, "columns": list(COLUMNS)}

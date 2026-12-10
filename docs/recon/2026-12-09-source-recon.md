@@ -235,3 +235,55 @@ Run on `master` after the merge. The three tools needed `tree-sitter-language-pa
 - The saved page's `Showing data from` date range is not recorded, so the comparison is within the tolerance above rather than exact.
 - Partner decks are counted under both commanders, so meta shares can sum above 100%.
 - A tournament that was still running at download time keeps its first, partial record, because a rerun only adds tournaments not already saved.
+
+## Plan 3 live checks
+
+Run on 2026-12-10 from the `plan-3-deck-stats` branch. All three deck links were loaded through `scripts/deck_report.py`; no login, no browser.
+
+### The three importers on real links
+
+| Source | Link | Result |
+|---|---|---|
+| EDHTop16 decklist page | `edhtop16.com/tournament/mana-masters-winter-2026/decklist/1N4T28IVAAM7AP2SFVI1ceizYt73` | Sisay, Weatherlight Captain, 99 main cards plus the commander, 0 legality warnings. Credit line `Deck list from EDHTop16` printed. |
+| Archidekt (owner's deck, Unlisted) | `archidekt.com/decks/28932326/cedh_artifact_kinnan_deck` | Kinnan, 99 main cards plus the commander, 0 warnings, 23 combos included. The deck stayed Unlisted. |
+| Moxfield | `moxfield.com/decks/Mi4yPy0jFUGPx6pI5x3OVw` | Kinnan, 99 main cards plus the commander, 0 warnings, 5 combos included. |
+
+### What the live run found that saved samples hid
+
+1. **Card lookups were rate-limited.** The first live run asked Scryfall for one card per request. After about 30 cards Scryfall answered HTTP 429, "try again after 60 seconds, failure to act will result in a network block", with `Retry-After: 51`. The card store had no rate-limit handling. Two changes: it now waits the `Retry-After` once and stops on a second 429 with the seconds to wait, and it requests cards through Scryfall's documented bulk route `POST /cards/collection` (up to 75 per request), at most four requests a second. A 100-card deck is now at most 2 requests cold and none warm (checked on all three decks: the card cache grew from 30 to 199 files in a few requests). One extra diagnostic request was made while the first limit was still running; nothing was sent for several minutes after that, and no block followed.
+2. **The bulk route needs the front face.** A real response showed `Esika, God of the Tree // The Prismatic Bridge` is not matched, `Esika, God of the Tree` is; a missing card comes back in `not_found`. The store sends front-face names and matches results back by front face.
+3. **A real deck report was 661 lines long** because Commander Spellbook lists 567 combos one card away. The printed report now shows the first 10 and a count of the rest; the data keeps all of them.
+4. **EDHTop16 decklist pages are server-rendered with the full list in embedded page data** (`decklistItems`, with the commander under `commander.cards`); the importer reads that, not the visible text.
+
+### Check against the owner's Kinnan notes
+
+The notes (`Kinnan_Session_Notes.md` section 7) say: blue is 59% of pips but 38% of production, green 41% of both; about 9 blue pips are on cards normally cast for free.
+
+| Figure | Notes | Owner's V0 working list | Current Archidekt deck |
+|---|---|---|---|
+| Blue share of pips | 59% | 60.0% (42 of 70) | 56.5% (39 of 69) |
+| Green share of pips | 41% | 40.0% (28 of 70) | 43.5% (30 of 69) |
+| Blue pips on free-cast cards | about 9 | 10 | 9 |
+| Blue share of production | 38% | not reproduced | not reproduced |
+
+The pip figures agree with the notes within the changes made to the deck since (the V0 list is the older one; the current deck has swapped cards). The free-cast figure agrees (9). **The 38% production figure is not reproduced.** Our source share counts, per color, each land and each nonland card that Scryfall lists as producing it, and divides by the total over all five colors: blue 24.5% of all sources, or 48.6% of the blue-plus-green sources. Neither is 38%, and the notes do not say how production was counted, so the difference is unexplained and no rule was tuned to match it. One known cause of distortion: Birds of Paradise and similar cards produce all five colors and add to W, B and R sources in a two-color deck; restricting the share to the commander's color identity is a candidate change for the page.
+
+Counted by hand against the list file `tests/fixtures/spellbook/kinnan-decklist.txt` (100 cards): **25 lands** (24 by a first count; Shifting Woodland is a land and was missed), **9 nonland cards at mana value 0** (Chrome Mox, Lotus Petal, Mox Amber, Mox Diamond, Mox Opal, Pact of Negation, Paradise Mantle, Summoner's Pact, Walking Ballista; Treasure Vault is an artifact land and is left out of the curve). Both agree with the report. Curve buckets from the report: 3: 22, 1 and 2: 18 each.
+
+### Quality gates
+
+Run on the plan 3 branch with the same tools as plan 2 (`tree-sitter-language-pack==1.5.0` pinned in each tool's venv; mutator with `--no-coverage --mutate-all`).
+
+| Gate | Result |
+|---|---|
+| crapper (`src/cedh_brain` and `scripts`) | Worst complexity 9 (`_face_fields`, `tag_summary`). `_matching_json` was at 10 and was split. |
+| dryer (threshold 0.8) | No duplicate candidates found. |
+| mutator | `importers/edhtop16.py` 41/41, `importers/load.py` 4/4, `cards/resolve.py` 2/2, `cards/store.py` 45/45, `fetch.py` 4/4, `deckstats/composition.py` 10/10, `mana.py` 19/19, `hands.py` 52/52, `tags.py` 18/18, `combos.py` 14/14, `profile.py` 50/50, `report.py` 50/50: all killed, 0 survived. The first pass left 28 survivors in seven files and 6 more in the card store; each is now pinned by a test. Three redundancies were removed and one latent `IndexError` on a truncated page was fixed along the way. |
+| Suite | 529 passed. |
+
+### Known limits carried forward
+
+- A card name Scryfall matches under a different spelling (an accent, say) is in neither `data` nor `not_found`; the lookup then stops with an error naming it instead of showing the card as missing. Worth handling when the page edits decks.
+- Modal double-faced cards with a land back are never counted as lands or as mana sources; transform cards with a land back are counted by their produced mana.
+- Counted categories are text rules; tutors and effects they do not recognise are not categorised, which the report says.
+- Source shares count all five colors, which is misleading for a two-color deck with five-color producers.
