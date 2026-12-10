@@ -33,7 +33,7 @@ th, td { border: 1px solid #ccc; padding: .25rem .5rem; text-align: left; }
 const summaryEl = document.getElementById("summary");
 const resultEl = document.getElementById("result");
 
-function pct(value) { return value === null ? "n/a" : value.toFixed(1) + "%"; }
+function pct(value) { return value === null ? "unknown" : value.toFixed(1) + "%"; }
 function num(value) { return value === null ? "n/a" : String(value); }
 function day(seconds) { return new Date(seconds * 1000).toISOString().slice(0, 10); }
 
@@ -61,19 +61,19 @@ fetch("/api/summary").then(r => r.json()).then(d => {
   const c = d.coverage;
   addRow(summaryEl, "Entries", num(c.entries), num(c.entries) + " standings rows", "exact");
   addRow(summaryEl, "Entries with a deck", num(c["with a deck"]), num(c.entries) + " entries", "exact");
-  addRow(summaryEl, "Deck coverage", pct(100 * c.share), num(c.entries) + " entries", "exact");
+  addRow(summaryEl, "Deck coverage", pct(c.share), num(c.entries) + " entries", "exact");
   const g = d["selection gap"];
   if (g) {
-    addRow(summaryEl, "Covered win rate", pct(100 * g["covered win rate"]), num(g["covered entries"]) + " covered entries", "estimate");
-    addRow(summaryEl, "All entries win rate", pct(100 * g["all entries win rate"]), num(g["all entries"]) + " entries with a known cut", "estimate");
-    addRow(summaryEl, "Covered conversion", pct(100 * g["covered conversion"]), num(g["covered entries"]) + " covered entries", "estimate");
-    addRow(summaryEl, "All entries conversion", pct(100 * g["all entries conversion"]), num(g["all entries"]) + " entries with a known cut", "estimate");
+    addRow(summaryEl, "Covered win rate", pct(g["covered win rate"]), num(g["covered entries"]) + " covered entries", "estimate");
+    addRow(summaryEl, "All entries win rate", pct(g["all entries win rate"]), num(g["all entries"]) + " entries with a known cut", "estimate");
+    addRow(summaryEl, "Covered conversion", pct(g["covered conversion"]), num(g["covered entries"]) + " covered entries", "estimate");
+    addRow(summaryEl, "All entries conversion", pct(g["all entries conversion"]), num(g["all entries"]) + " entries with a known cut", "estimate");
   } else {
     const note = document.createElement("p");
     note.textContent = "No covered entries in a tournament with a known cut, so there is no selection gap.";
     summaryEl.append(note);
   }
-});
+}).catch(() => { summaryEl.textContent = "could not load data"; });
 
 document.getElementById("form").onsubmit = e => {
   e.preventDefault();
@@ -106,7 +106,7 @@ document.getElementById("form").onsubmit = e => {
 
       const table = document.createElement("table");
       const head = document.createElement("tr");
-      for (const label of ["Card", "Decks", "Play rate"]) {
+      for (const label of ["Card", "Decks running it"]) {
         const th = document.createElement("th");
         th.textContent = label;
         head.append(th);
@@ -117,18 +117,16 @@ document.getElementById("form").onsubmit = e => {
         const nameCell = document.createElement("td");
         nameCell.textContent = card.name;
         const countCell = document.createElement("td");
-        countCell.textContent = card.with + " of " + card.of;
-        const rateCell = document.createElement("td");
-        rateCell.textContent = card.of ? pct(100 * card.with / card.of) : "n/a";
-        rateCell.append(document.createTextNode(" (sample " + card.of + " complete decks, exact)"));
-        row.append(nameCell, countCell, rateCell);
+        countCell.textContent = card.with + " of " + card.of + " complete decks (sample " + card.of + ", exact)";
+        row.append(nameCell, countCell);
         table.append(row);
       }
       const caption = document.createElement("caption");
       caption.textContent = "Most played cards across " + num(d["complete decks"]) + " complete decks";
       table.prepend(caption);
       resultEl.append(table);
-    });
+    })
+    .catch(() => { resultEl.textContent = "could not load data"; });
 };
 </script>
 </body></html>""".replace("__ATTRIBUTION__", ATTRIBUTION)

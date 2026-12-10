@@ -39,6 +39,29 @@ def test_commander_data_is_none_for_an_unknown_commander(tmp_path):
     assert commander_data(Snapshot(snapshot_at(tmp_path)), "Tymna the Weaver") is None
 
 
+def test_rates_with_no_games_are_unknown_not_zero(tmp_path):
+    standings = tuple(
+        Standing(f"p{i}", f"p{i}", 0, 0, 0, (KINNAN,), (("Forest", "0c", 99),)) for i in range(30)
+    )
+    path = tmp_path / "s.jsonl.gz"
+    snapshot = Snapshot(path)
+    snapshot.merge([Tournament("t1", "Cup", 1_700_000_000, 4, standings, frozenset("p0"))])
+    snapshot.save()
+    gap = summary_data(snapshot)["selection gap"]
+    assert gap["covered win rate"] is None
+    assert gap["all entries win rate"] is None
+    assert commander_data(snapshot, KINNAN)["win rate"] is None
+
+
+def test_serve_refuses_a_missing_snapshot(tmp_path, capsys):
+    from scripts import serve
+
+    missing = tmp_path / "nope.jsonl.gz"
+    code = serve.main(["--snapshot", str(missing), "--port", "0"])
+    assert code == 1
+    assert "no snapshot at" in capsys.readouterr().err
+
+
 def test_commander_data_limits_cards_and_reports_samples(tmp_path):
     data = commander_data(Snapshot(snapshot_at(tmp_path)), KINNAN, limit=0)
     assert data["cards"] == []
@@ -61,6 +84,8 @@ def test_the_page_credits_topdeck_and_labels_its_numbers(tmp_path):
         assert "exact" in page and "estimate" in page
         assert "sample" in page
         assert "not enough data" in page
+        assert "unknown" in page
+        assert "could not load data" in page
     finally:
         server.shutdown()
         server.server_close()

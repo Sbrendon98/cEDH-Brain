@@ -38,14 +38,17 @@ def _gap_with_samples(snapshot: Snapshot) -> dict | None:
         for standing in tournament.standings
     ]
     covered = [standing for standing in known if is_complete(standing)]
-    return {**gap, "covered entries": len(covered), "all entries": len(known)}
+    rates = {key: _rate(gap[key]) for key in gap}
+    return {**rates, "covered entries": len(covered), "all entries": len(known)}
 
 
 def summary_data(snapshot: Snapshot) -> dict:
+    deck_coverage = coverage(snapshot)
+    deck_coverage["share"] = _rate(deck_coverage["share"])
     return {
         "tournaments": len(snapshot.tournaments()),
         "span": snapshot.span(),
-        "coverage": coverage(snapshot),
+        "coverage": deck_coverage,
         "selection gap": _gap_with_samples(snapshot),
     }
 
