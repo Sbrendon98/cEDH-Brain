@@ -8,7 +8,7 @@ import stat
 import sys
 from pathlib import Path
 
-from cedh_brain.cards.store import CardStore
+from cedh_brain.cards.store import CardDataError, CardStore
 from cedh_brain.config import data_dir
 from cedh_brain.deckstats.report import DeckReport, deck_report
 from cedh_brain.fetch import fetch as default_fetch
@@ -17,9 +17,6 @@ from cedh_brain.importers.spellbook import ImportFailed
 FETCH = default_fetch
 NO_CARDS = "no cards found in the deck list"
 _MISSING_ERRNOS = (errno.ENOENT, errno.ENOTDIR, errno.ENAMETOOLONG)
-# URLError and HTTPError are OSErrors, corrupt cache JSON raises JSONDecodeError (a ValueError),
-# and valid JSON of the wrong shape raises KeyError or TypeError.
-_CARD_DATA_ERRORS = (OSError, ValueError, KeyError, TypeError)
 
 
 def make_store() -> CardStore:
@@ -56,7 +53,7 @@ def _read_file(source: str) -> str:
 
 
 def _text_or_file(source: str) -> str:
-    if not source.strip() or "\n" in source.strip():
+    if not source.strip() or "\n" in source:
         return source
     return _read_file(source)
 
@@ -99,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     except ImportFailed as error:
         print(f"cannot load the deck: {error}", file=sys.stderr)
         return 1
-    except _CARD_DATA_ERRORS as error:
+    except CardDataError as error:
         print(f"cannot read card data: {error}", file=sys.stderr)
         return 1
     print_report(report)

@@ -1,10 +1,11 @@
 """The report script: argument handling and exit codes, with every fetch faked."""
 import io
 import json
+import urllib.error
 
 import pytest
 
-from cedh_brain.cards.store import _cache_path
+from cedh_brain.cards.store import CardDataError, _cache_path
 from scripts import deck_report as script
 from tests.test_deck_report import COMBOS, SISAY_PAGE, SISAY_URL, TEXT, FakeStore, small_store
 
@@ -172,29 +173,61 @@ def test_a_utf8_file_with_an_accented_name_is_read(small, tmp_path, capsys):
     assert script.main([str(path)]) == 0
 
 
-def test_a_card_store_that_fails_is_reported_as_card_data(monkeypatch, deck_file, capsys):
+def one_card_file(tmp_path):
+    path = tmp_path / "one.txt"
+    path.write_text("1 Sol Ring\n")
+    return path
+
+
+def cache_card(tmp_path, saved):
+    cards = tmp_path / "data" / "cards"
+    cards.mkdir(parents=True)
+    _cache_path(cards, "Sol Ring").write_text(saved)
+
+
+def test_a_card_store_that_cannot_read_card_data_is_reported(monkeypatch, deck_file, capsys):
     class Broken:
         def get(self, name):
-            raise OSError("disk full")
+            raise CardDataError("disk full")
 
     monkeypatch.setattr(script, "make_store", lambda: Broken())
     fails(capsys, [str(deck_file)], "cannot read card data: disk full")
 
 
+@pytest.mark.parametrize("bug", [KeyError("bug"), ValueError("bug"), OSError("bug")])
+def test_a_bug_in_the_store_or_the_analysis_is_not_reported_as_card_data(monkeypatch, deck_file, bug):
+    class Buggy:
+        def get(self, name):
+            raise bug
+
+    monkeypatch.setattr(script, "make_store", lambda: Buggy())
+    with pytest.raises(type(bug)):
+        script.main([str(deck_file)])
+
+
 def test_a_corrupt_card_cache_is_reported_as_card_data(tmp_path, capsys):
-    cards = tmp_path / "data" / "cards"
-    cards.mkdir(parents=True)
-    _cache_path(cards, "Sol Ring").write_text("{not json")
-    path = tmp_path / "one.txt"
-    path.write_text("1 Sol Ring\n")
-    fails(capsys, [str(path)], "cannot read card data:")
+    cache_card(tmp_path, "{not json")
+    fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: card cache file")
 
 
-@pytest.mark.parametrize("saved", ["[1]", '{"found": true, "card": {}}'])
+@pytest.mark.parametrize("saved", ["[1]", "{}", '{"found": true, "card": {}}'])
 def test_a_card_cache_with_the_wrong_shape_is_reported_as_card_data(tmp_path, capsys, saved):
-    cards = tmp_path / "data" / "cards"
-    cards.mkdir(parents=True)
-    _cache_path(cards, "Sol Ring").write_text(saved)
-    path = tmp_path / "one.txt"
-    path.write_text("1 Sol Ring\n")
-    fails(capsys, [str(path)], "cannot read card data:")
+    cache_card(tmp_path, saved)
+    fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: card cache file")
+
+
+def test_a_failed_scryfall_request_is_reported_as_card_data(tmp_path, monkeypatch, capsys):
+    def offline(url, headers, body=None):
+        raise urllib.error.URLError("no route to host")
+
+    monkeypatch.setattr(script, "FETCH", offline)
+    fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: Scryfall request for Sol Ring failed")
+
+
+def test_a_trailing_newline_makes_the_argument_pasted_text(small, capsys):
+    assert script.main(["1 Sol Ring\n"]) == 0
+    assert "== Legality [exact] ==" in capsys.readouterr().out
+
+
+def test_a_whitespace_argument_with_a_newline_has_no_cards(small, capsys):
+    fails(capsys, ["  \n"], "no cards found in the deck list")

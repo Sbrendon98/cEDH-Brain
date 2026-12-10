@@ -136,9 +136,9 @@ def test_the_interaction_line_names_the_count_and_the_rule(tmp_path):
 def test_the_counted_section_shows_each_rule_and_the_cards_behind_the_count(tmp_path):
     lines = lines_of(report_for(tmp_path), "Counted")
     assert any(line.startswith("Counterspells: 1 card") and "counter target" in line for line in lines)
-    assert "Counterspells cards: Counterspell (distinct)" in lines
+    assert "Counterspells (distinct cards): Counterspell" in lines
     assert any(line.startswith("Ramp: 3 cards (by copies;") for line in lines)
-    assert "Ramp cards: Basalt Monolith, Sol Ring (distinct)" in lines
+    assert "Ramp (distinct cards): Basalt Monolith, Sol Ring" in lines
 
 
 def test_the_combo_count_line_names_its_source(tmp_path):
@@ -284,7 +284,7 @@ def test_hybrid_free_and_unproductive_cards_get_their_own_lines(tmp_path):
     assert line_starting(mana, "Commander pips:").startswith("Commander pips: W:0 U:1 B:0 R:0 G:1")
     counted = lines_of(report, "Counted")
     assert line_starting(counted, "Free spells:").startswith("Free spells: 1 card (by copies; 1 always free, 0 conditionally free; rule:")
-    assert "Always free cards: Mox Opal (distinct)" in counted
+    assert "Always free (distinct cards): Mox Opal" in counted
 
 
 def test_a_malformed_combo_payload_is_reported_not_raised(tmp_path):

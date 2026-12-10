@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from cedh_brain.cards.store import CardData, CardStore
+from cedh_brain.cards.store import CardData, CardDataError, CardStore, _cache_path
 from tests.helpers import card
 
 
@@ -86,10 +86,53 @@ def test_retrieved_date_is_recorded_and_refresh_refetches(cache_dir):
     assert len(fetch.calls) == 2
 
 
-def test_a_refused_request_is_not_hidden(cache_dir):
+def test_a_refused_request_is_a_card_data_error_that_keeps_its_cause(cache_dir):
     fetch = SavedResponses([("cards/named", 500)])
-    with pytest.raises(urllib.error.HTTPError):
+    with pytest.raises(CardDataError, match="Scryfall request for Sol Ring failed") as raised:
         CardStore(cache_dir, fetch).get("Sol Ring")
+    assert isinstance(raised.value.__cause__, urllib.error.HTTPError)
+    assert not cache_dir.exists()
+
+
+def offline(url, headers, body=None):
+    raise urllib.error.URLError("no route to host")
+
+
+@pytest.mark.parametrize(
+    "fetch",
+    [offline, lambda url, headers, body=None: b"<html>", lambda url, headers, body=None: b"[1]"],
+    ids=["unreachable", "not json", "wrong shape"],
+)
+def test_an_unusable_scryfall_answer_is_a_card_data_error_and_is_not_cached(cache_dir, fetch):
+    with pytest.raises(CardDataError, match="Scryfall request for Sol Ring failed"):
+        CardStore(cache_dir, fetch).get("Sol Ring")
+    assert not cache_dir.exists()
+
+
+def write_cache(cache_dir, content):
+    cache_dir.mkdir()
+    path = _cache_path(cache_dir, "Sol Ring")
+    path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    return path
+
+
+@pytest.mark.parametrize(
+    "content",
+    ["{not json", b"\xff\xfe", "[1]", "{}", '{"found": true, "card": {}, "retrieved_at": "x"}', '{"found": false}'],
+    ids=["corrupt", "not utf-8", "list", "empty object", "card without a name", "no retrieval date"],
+)
+def test_a_damaged_cache_record_is_a_card_data_error_naming_the_file(cache_dir, content):
+    path = write_cache(cache_dir, content)
+    with pytest.raises(CardDataError, match=f"card cache file {path} is unusable"):
+        CardStore(cache_dir, SavedResponses([])).get("Sol Ring")
+
+
+def test_a_cache_directory_that_cannot_be_written_is_a_card_data_error(tmp_path):
+    blocker = tmp_path / "cache"
+    blocker.write_text("a file, not a folder")
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    with pytest.raises(CardDataError, match="cannot be written"):
+        CardStore(blocker, fetch).get("Sol Ring")
 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "scryfall"

@@ -100,6 +100,27 @@ def _cache_path(cache_dir: Path, name: str) -> Path:
     return cache_dir / f"{digest}.json"
 
 
+class CardDataError(Exception):
+    """Card data could not be read: a damaged cache record or a failed Scryfall request."""
+
+
+# URLError and HTTPError are OSErrors; JSONDecodeError and UnicodeDecodeError are ValueErrors;
+# valid JSON of the wrong shape raises KeyError, TypeError or AttributeError.
+_DAMAGED = (OSError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def _detail(error: Exception) -> str:
+    return str(error) if isinstance(error, OSError) else f"{type(error).__name__}: {error}"
+
+
+def _check_record(record) -> None:
+    """Raise when a record is not a usable card record, so a damaged one is never cached or used."""
+    if not isinstance(record, dict):
+        raise TypeError("a card record must be a JSON object")
+    if record["found"]:
+        CardData.from_scryfall(record["card"])
+
+
 class CardStore:
     def __init__(self, cache_dir: Path, fetch: Fetcher = default_fetch) -> None:
         self.cache_dir = cache_dir
@@ -113,11 +134,16 @@ class CardStore:
         path = _cache_path(self.cache_dir, name)
         if not path.exists():
             return None
-        record = json.loads(path.read_text())
+        try:
+            record = json.loads(path.read_text())
+            _check_record(record)
+            record["retrieved_at"]
+        except _DAMAGED as error:
+            raise CardDataError(f"card cache file {path} is unusable: {_detail(error)}") from error
         self._on_disk[name] = record
         return record
 
-    def _download(self, name: str) -> dict:
+    def _request(self, name: str) -> dict:
         url = SCRYFALD_NAMED + urllib.parse.quote(name)
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         wait = MIN_SECONDS_BETWEEN_REQUESTS - (time.monotonic() - self._last_request)
@@ -125,15 +151,29 @@ class CardStore:
             time.sleep(wait)
         self._last_request = time.monotonic()
         try:
-            payload = json.loads(self.fetch(url, headers))
-            record = {"name": name, "found": True, "card": payload}
+            record = {"name": name, "found": True, "card": json.loads(self.fetch(url, headers))}
+            _check_record(record)
         except urllib.error.HTTPError as error:
             if error.code != 404:
                 raise
             record = {"name": name, "found": False, "card": None}
+        return record
+
+    def _save(self, name: str, record: dict) -> None:
+        path = _cache_path(self.cache_dir, name)
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(record))
+        except OSError as error:
+            raise CardDataError(f"card cache file {path} cannot be written: {_detail(error)}") from error
+
+    def _download(self, name: str) -> dict:
+        try:
+            record = self._request(name)
+        except _DAMAGED as error:
+            raise CardDataError(f"Scryfall request for {name} failed: {_detail(error)}") from error
         record["retrieved_at"] = datetime.now(timezone.utc).isoformat()
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        _cache_path(self.cache_dir, name).write_text(json.dumps(record))
+        self._save(name, record)
         self._on_disk[name] = record
         return record
 

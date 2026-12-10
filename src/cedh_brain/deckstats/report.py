@@ -289,7 +289,7 @@ def _category_lines(tags: TagSummary) -> list[str]:
     for category, title in _COUNTED_CATEGORIES:
         lines.append(f"{title}: {_plural(tags.counts[category], 'card')} (by copies; rule: {tags.rules[category]})")
         if tags.cards[category]:
-            lines.append(f"{title} cards: {_named(tags.cards[category])} (distinct)")
+            lines.append(f"{title} (distinct cards): {_named(tags.cards[category])}")
     return lines
 
 
@@ -301,7 +301,7 @@ def _free_lines(tags: TagSummary) -> list[str]:
     ]
     for label, key in (("Always free", "always"), ("Conditionally free", "conditional")):
         if tags.free[key]:
-            lines.append(f"{label} cards: {_named(tags.free[key])} (distinct)")
+            lines.append(f"{label} (distinct cards): {_named(tags.free[key])}")
     free_names = set(tags.free["always"]) | set(tags.free["conditional"])
     lines.extend(f"Free condition, {name}: {text}" for name, text in tags.conditions.items() if name in free_names)
     return lines
