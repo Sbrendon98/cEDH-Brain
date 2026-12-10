@@ -11,52 +11,9 @@ from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, buil
 from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, classify, rate_deck, rules_text
 from cedh_brain.field.shrinkage import Shrunk
 from cedh_brain.snapshot import Snapshot
+from tests.helpers_field import KINNAN, NOISE, entry, field_of, planted_entries, three_twin_cards
 
-KINNAN = "Kinnan, Bonder Prodigy"
 SAMPLE = Path(__file__).parent / "fixtures" / "field" / "kinnan-sample.jsonl.gz"
-NOW = 1_800_000_000
-NOISE = ("B", "C", "E", "F")
-
-
-def entry(i, cards, wins, games, *, cut=None, player=None, record=True):
-    losses = games - wins
-    return FieldEntry(
-        f"t{i}",
-        f"p{i}" if player is None else player,
-        frozenset(cards),
-        wins if record else None,
-        0 if record else None,
-        losses if record else None,
-        cut,
-        NOW,
-        16,
-    )
-
-
-def field_of(entries):
-    return CommanderField((KINNAN,), tuple(entries), 180, (NOW - 86_400, NOW))
-
-
-def planted_entries(seed=7, n=400):
-    """400 decks of 5 games: A adds 10 points to the per-game win chance, D takes 8 off, B C E F are noise.
-
-    Every deck holds `Staple`; twelve random decks hold `Rare`; 35 more decks hold `Unlucky` (1 game each, 16 wins:
-    46% against about 33% elsewhere, a lucky +12 points on only 35 games).
-    """
-    rng = random.Random(seed)
-    entries = []
-    for i in range(n):
-        has = {"A": rng.random() < 0.5, "D": rng.random() < 0.4}
-        has.update({name: rng.random() < 0.5 for name in NOISE})
-        chance = 0.30 + 0.10 * has["A"] - 0.08 * has["D"]
-        wins = sum(rng.random() < chance for _ in range(5))
-        cards = {name for name, held in has.items() if held} | {"Staple"}
-        entries.append(entry(i, cards, wins, 5, cut=wins >= 3))
-    for i in rng.sample(range(n), 12):
-        entries[i] = dataclasses.replace(entries[i], cards=entries[i].cards | {"Rare"})
-    for j in range(35):
-        entries.append(entry(n + j, {"Unlucky", "Staple"}, 1 if j < 16 else 0, 1, cut=False))
-    return entries
 
 
 @pytest.fixture(scope="module")
@@ -221,14 +178,6 @@ def test_no_measurable_spread_is_not_enough_data_not_a_crash():
     assert x.rating == "Not enough data" and x.win_delta is None
     assert x.reasons[0] == "no measurable spread (every deck with it, or every deck without it, has the same rate)"
     assert x.win_rate_with == 1.0 and x.win_rate_without == 0.0
-
-
-def three_twin_cards(n_cards):
-    """Cards T0.. always sit in the same 30 decks: with 3-5 wins in five games, without 0-2: +60 points each."""
-    cards = {f"T{k}" for k in range(n_cards)}
-    entries = [entry(i, cards, 3 + 2 * (i % 2), 5) for i in range(30)]
-    entries += [entry(100 + i, set(), 2 * (i % 2), 5) for i in range(30)]
-    return field_of(entries)
 
 
 def test_when_no_card_differs_from_the_others_a_big_common_gap_is_not_called_strong():

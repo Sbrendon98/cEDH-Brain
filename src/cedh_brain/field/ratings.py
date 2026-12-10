@@ -84,7 +84,7 @@ class _Measure:
     cut: Difference | None
 
 
-def _points(value: float) -> str:
+def points(value: float) -> str:
     """Percentage points to two decimals, cut toward zero: a shown +1.00 always met a 1-point threshold."""
     cut = math.floor(abs(value) * 10_000 + 1e-9) / 100
     return f"{math.copysign(cut, value):+.2f}"
@@ -92,8 +92,8 @@ def _points(value: float) -> str:
 
 def rules_text(rules: RatingRules) -> str:
     return (
-        f"Strong: shrunk win-rate difference at least {_points(rules.strong_delta)} points and its likely range above 0. "
-        f"Sub-optimal: at most {_points(rules.suboptimal_delta)} points and its likely range below 0. "
+        f"Strong: shrunk win-rate difference at least {points(rules.strong_delta)} points and its likely range above 0. "
+        f"Sub-optimal: at most {points(rules.suboptimal_delta)} points and its likely range below 0. "
         f"Otherwise Average. Rated only with at least {rules.min_decks_with} decks with the card, "
         f"{rules.min_decks_without} without it, and {rules.min_players} players on each side."
     )
@@ -211,8 +211,8 @@ def _why_not(measure: _Measure, pick: Callable[[_Measure], Difference | None], s
 
 def _line(delta: Shrunk, decks_with: int) -> str:
     return (
-        f"shrunk win-rate difference {_points(delta.shrunk)} points "
-        f"(likely range {_points(delta.low)} to {_points(delta.high)}), {decks_with} decks with the card"
+        f"shrunk win-rate difference {points(delta.shrunk)} points "
+        f"(likely range {points(delta.low)} to {points(delta.high)}), {decks_with} decks with the card"
     )
 
 
@@ -220,14 +220,14 @@ def _average_cause(delta: Shrunk, rules: RatingRules) -> str:
     if delta.shrunk >= rules.strong_delta or delta.shrunk <= rules.suboptimal_delta:
         return "likely range includes 0"
     if delta.shrunk >= 0:
-        return f"below {_points(rules.strong_delta)} points"
-    return f"above {_points(rules.suboptimal_delta)} points"
+        return f"below {points(rules.strong_delta)} points"
+    return f"above {points(rules.suboptimal_delta)} points"
 
 
 def classify(delta: Shrunk, decks_with: int, rules: RatingRules) -> tuple[str, str]:
     """The rating of a shrunk win-rate difference and the sentence that decided it."""
     if delta.factor == 0:
-        note = f"{delta.reason}; every rated card sits at the average difference {_points(delta.shrunk)} points"
+        note = f"{delta.reason}; every rated card sits at the average difference {points(delta.shrunk)} points"
         return (NOT_ENOUGH if delta.reason == REASON_FEW_ITEMS else "Average"), note
     if delta.shrunk >= rules.strong_delta and delta.low > 0:
         return "Strong", _line(delta, decks_with)
