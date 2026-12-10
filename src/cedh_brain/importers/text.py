@@ -1,0 +1,66 @@
+"""Read a decklist saved as text: one card per line."""
+from __future__ import annotations
+
+import re
+
+from cedh_brain.deck import CardEntry, Deck
+
+MAIN_GROUPS = {"main", "mainboard", "deck"}
+
+_QUANTITY = re.compile(r"^(?:(\d+)x?)?\s*(.+?)$")
+_SET = re.compile(r"\s*\(([A-Z0-9]{3,6})\)(?:\s+(\d+))?$")
+_TAGS = re.compile(r"\s*\[([^\]]*)\]$")
+
+
+def _split_tags(line: str) -> tuple[str, tuple[str, ...]]:
+    match = _TAGS.search(line)
+    if not match:
+        return line, ()
+    tags = tuple(tag.strip() for tag in match.group(1).split(",") if tag.strip())
+    return line[: match.start()], tags
+
+
+def _split_set(line: str) -> tuple[str, str | None, str | None]:
+    match = _SET.search(line)
+    if not match:
+        return line, None, None
+    return line[: match.start()], match.group(1), match.group(2)
+
+
+def parse_line(line: str) -> CardEntry | None:
+    """Parse one card line. Return None when the line has no card name."""
+    line, tags = _split_tags(line)
+    line, set_code, collector = _split_set(line)
+    match = _QUANTITY.match(line)
+    if not match or not match.group(2):
+        return None
+    quantity, name = match.groups()
+    return CardEntry(name.strip(), int(quantity) if quantity else 1, "main", collector, set_code, tags)
+
+
+def parse_decklist(text: str, *, source_url: str | None = None) -> Deck:
+    group = "main"
+    placed: list[tuple[CardEntry, str]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("//"):
+            group = line[2:].strip().lower() or "main"
+            continue
+        entry = parse_line(line)
+        if entry is not None:
+            placed.append((entry, group))
+    commanders = tuple(entry for entry, place in placed if "commander" in place)
+    cards = tuple(entry for entry, place in placed if place in MAIN_GROUPS)
+    extra: dict[str, list[CardEntry]] = {}
+    for entry, place in placed:
+        if place not in MAIN_GROUPS and "commander" not in place:
+            extra.setdefault(place, []).append(entry)
+    return Deck(
+        commanders=commanders,
+        cards=cards,
+        source_url=source_url,
+        importer="text",
+        extra_boards={name: tuple(entries) for name, entries in extra.items()},
+    )
