@@ -66,11 +66,44 @@ def win_rate(stats: EntryStats) -> float | None:
 
 
 def conversion_rate(stats: EntryStats) -> float | None:
-    return stats.top_cuts / stats.entries if stats.entries else None
+    known = stats.entries - stats.cut_unknown
+    return stats.top_cuts / known if known else None
 
 
 def conversion_score(stats: EntryStats) -> float | None:
     return 100 * stats.top_cuts / stats.expected_top_cuts if stats.expected_top_cuts else None
+
+
+def coverage(snapshot: Snapshot) -> dict:
+    entries = [standing for tournament in snapshot.tournaments() for standing in tournament.standings]
+    with_deck = sum(1 for standing in entries if is_complete(standing))
+    return {"entries": len(entries), "with a deck": with_deck, "share": with_deck / len(entries) if entries else 0.0}
+
+
+def _cut_rates(pairs: list[tuple[Tournament, Standing]]) -> dict:
+    games = sum(s.wins + s.draws + s.losses for _, s in pairs)
+    wins = sum(s.wins for _, s in pairs)
+    cuts = sum(1 for t, s in pairs if s.player_id in t.cut_player_ids)
+    return {"win rate": wins / games if games else None, "conversion": cuts / len(pairs)}
+
+
+def selection_gap(snapshot: Snapshot) -> dict | None:
+    in_cut_tournaments = [
+        (tournament, standing)
+        for tournament in snapshot.tournaments()
+        if tournament.top_cut and tournament.cut_known
+        for standing in tournament.standings
+    ]
+    covered = [pair for pair in in_cut_tournaments if is_complete(pair[1])]
+    if not in_cut_tournaments or not covered:
+        return None
+    theirs, ours = _cut_rates(in_cut_tournaments), _cut_rates(covered)
+    return {
+        "covered win rate": ours["win rate"],
+        "all entries win rate": theirs["win rate"],
+        "covered conversion": ours["conversion"],
+        "all entries conversion": theirs["conversion"],
+    }
 
 
 def play_rate(snapshot: Snapshot, commander: str, card: str) -> tuple[int, int]:

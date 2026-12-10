@@ -1,7 +1,16 @@
 import json
 from pathlib import Path
 
-from cedh_brain.snapshot import Snapshot, Standing, Tournament, from_records, is_complete, normalise, to_records
+from cedh_brain.snapshot import (
+    Snapshot,
+    Standing,
+    Tournament,
+    from_records,
+    front_face,
+    is_complete,
+    normalise,
+    to_records,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures" / "topdeck"
 
@@ -79,3 +88,47 @@ def test_an_empty_snapshot_has_no_span(tmp_path):
     assert Snapshot(tmp_path / "none.jsonl.gz").span() is None
     assert to_records([]) == []
     assert from_records([]) == []
+
+
+def test_commander_names_keep_the_front_face():
+    assert front_face("Etali, Primal Conqueror // Etali, Primal Sickness") == "Etali, Primal Conqueror"
+    assert front_face("Kinnan, Bonder Prodigy") == "Kinnan, Bonder Prodigy"
+
+
+def test_normalise_keeps_the_front_face_of_a_double_faced_commander():
+    raw = load("standings-sample.json")
+    raw[0]["standings"][0]["deckObj"]["Commanders"] = {"Ral, Monsoon Mage // Ral, Leyline Prodigy": {"id": "x", "count": 1}}
+    assert normalise(raw, now=1_800_000_000)[0].standings[0].commanders == ("Ral, Monsoon Mage",)
+
+
+def test_only_top_rounds_contribute_cut_players():
+    raw = [{"TID": "t1", "topCut": 4, "standings": []}]
+    rounds = [
+        {
+            "TID": "t1",
+            "rounds": [
+                {"round": 1, "tables": [{"players": [{"id": "a"}, {"id": "b"}, {"id": "c"}, {"id": "d"}]}]},
+                {"round": "Top 4", "tables": [{"players": [{"id": "e"}, {"id": "f"}]}]},
+            ],
+        }
+    ]
+    assert normalise(raw, rounds, now=1_800_000_000)[0].cut_player_ids == frozenset({"e", "f"})
+
+
+def test_a_record_without_cut_known_loads_as_known():
+    record = {"tid": "t1", "name": "Weekly", "started_at": 1_700_000_000, "top_cut": 0, "cut": [], "standings": []}
+    assert from_records([record])[0].cut_known is True
+
+
+def test_cut_known_false_round_trips(tmp_path):
+    path = tmp_path / "s.jsonl.gz"
+    unknown = Tournament("t1", "Cup", 1_700_000_000, 4, (kinnan_entry(),), frozenset(), cut_known=False)
+    snapshot = Snapshot(path)
+    snapshot.merge([unknown])
+    snapshot.save()
+    assert Snapshot(path).tournaments()[0] == unknown
+
+
+def test_a_partner_deck_of_two_commanders_and_98_cards_is_complete():
+    partner = Standing("Ana", "p1", 0, 0, 0, ("Kinnan, Bonder Prodigy", "Tymna the Weaver"), (("Forest", "0c", 98),))
+    assert is_complete(partner) is True

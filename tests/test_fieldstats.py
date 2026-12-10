@@ -2,11 +2,13 @@ from cedh_brain.fieldstats import (
     EntryStats,
     commander_entries,
     conversion_rate,
+    coverage,
     conversion_score,
     entry_stats,
     is_reliable,
     meta_share,
     play_rate,
+    selection_gap,
     win_rate,
 )
 from cedh_brain.snapshot import Snapshot, Standing, Tournament
@@ -75,3 +77,64 @@ def test_a_commander_nobody_ran_has_no_entries(tmp_path):
 def test_reliability_needs_30_entries():
     assert is_reliable(29) is False
     assert is_reliable(30) is True
+
+
+def test_coverage_counts_entries_with_a_complete_deck(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    bare = Standing("b", "b", 0, 0, 0, (), None)
+    snapshot.merge([tournament("t1", [standing("a", KINNAN), bare])])
+    assert coverage(snapshot) == {"entries": 2, "with a deck": 1, "share": 0.5}
+
+
+def test_selection_gap_compares_covered_entries_with_all_entries_in_cut_tournaments(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    covered = standing("a", KINNAN, 3, 0, 1)
+    bare = Standing("b", "b", 0, 0, 0, (), None)
+    snapshot.merge(
+        [
+            tournament("t1", [covered, bare], 4, {"a"}),
+            tournament("t2", [standing("c", OTHER)]),
+        ]
+    )
+    assert selection_gap(snapshot) == {
+        "covered win rate": 0.75,
+        "all entries win rate": 0.75,
+        "covered conversion": 1.0,
+        "all entries conversion": 0.5,
+    }
+
+
+def test_selection_gap_is_none_without_a_cut_tournament(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge([tournament("t1", [standing("a", KINNAN)])])
+    assert selection_gap(snapshot) is None
+
+
+def test_a_cut_that_was_not_reported_is_unknown_not_a_miss(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    unreported = Tournament("t1", "Cup", 1_700_000_000, 4, (standing("a", KINNAN),), frozenset(), cut_known=False)
+    snapshot.merge([unreported])
+    stats = entry_stats(commander_entries(snapshot, KINNAN))
+    assert stats.expected_top_cuts == 0.0
+    assert stats.top_cuts == 0
+    assert stats.cut_unknown == 1
+    assert conversion_score(stats) is None
+
+
+def test_conversion_rate_leaves_unknown_cuts_out_of_its_denominator(tmp_path):
+    stats = EntryStats(entries=4, wins=0, draws=0, losses=0, top_cuts=1, expected_top_cuts=1.0, cut_unknown=2)
+    assert conversion_rate(stats) == 0.5
+    assert conversion_rate(EntryStats(2, 0, 0, 0, 0, 0.0, 2)) is None
+
+
+def test_selection_gap_leaves_out_tournaments_with_an_unknown_cut(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    unreported = Tournament("t1", "Cup", 1_700_000_000, 4, (standing("a", KINNAN),), frozenset(), cut_known=False)
+    reported = Tournament("t2", "Cup", 1_700_000_100, 4, (standing("b", KINNAN, 1, 0, 0),), frozenset({"b"}))
+    snapshot.merge([unreported, reported])
+    assert selection_gap(snapshot) == {
+        "covered win rate": 1.0,
+        "all entries win rate": 1.0,
+        "covered conversion": 1.0,
+        "all entries conversion": 1.0,
+    }

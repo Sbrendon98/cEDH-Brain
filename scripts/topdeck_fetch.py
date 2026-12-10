@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 from cedh_brain.config import data_dir, load_secret
+from cedh_brain.fieldstats import coverage
 from cedh_brain.snapshot import Snapshot, is_complete, normalise
 from cedh_brain.sources.topdeck import SECONDS_BETWEEN_REQUESTS, TopDeckClient
 from cedh_brain.windows import split, unix_days_ago
@@ -44,6 +45,7 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
         "tournaments": len(tournaments),
         "entries": len(standings),
         "entries with a complete deck": sum(1 for standing in standings if is_complete(standing)),
+        "coverage share": coverage(snapshot)["share"],
     }
 
 

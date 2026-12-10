@@ -32,6 +32,10 @@ class Tournament:
     cut_known: bool = True
 
 
+def front_face(name: str) -> str:
+    return name.split(" // ")[0].strip()
+
+
 def is_complete(standing: Standing) -> bool:
     if standing.cards is None or not standing.commanders:
         return False
@@ -48,7 +52,7 @@ def _standing(row: dict) -> Standing:
         wins=row.get("wins") or 0,
         draws=row.get("draws") or 0,
         losses=row.get("losses") or 0,
-        commanders=tuple((deck.get("Commanders") or {}).keys()),
+        commanders=tuple(front_face(name) for name in (deck.get("Commanders") or {}).keys()),
         cards=cards,
     )
 
@@ -73,6 +77,8 @@ def normalise(raw: list[dict], rounds_raw: list[dict] | None = None, *, now: int
         if now is not None and started > now:
             continue
         standings = tuple(_standing(row) for row in item.get("standings") or [])
+        rounds = rounds_by_tid.get(item["TID"], [])
+        has_top_round = any(str(played.get("round", "")).lower().startswith("top") for played in rounds)
         tournaments.append(
             Tournament(
                 tid=item["TID"],
@@ -80,7 +86,8 @@ def normalise(raw: list[dict], rounds_raw: list[dict] | None = None, *, now: int
                 started_at=started,
                 top_cut=item.get("topCut") or 0,
                 standings=standings,
-                cut_player_ids=_cut_ids(rounds_by_tid.get(item["TID"], [])),
+                cut_player_ids=_cut_ids(rounds),
+                cut_known=(item.get("topCut") or 0) == 0 or has_top_round,
             )
         )
     return tournaments
@@ -109,6 +116,7 @@ def to_records(tournaments: Iterable[Tournament]) -> list[dict]:
                 "started_at": tournament.started_at,
                 "top_cut": tournament.top_cut,
                 "cut": sorted(tournament.cut_player_ids),
+                "cut_known": tournament.cut_known,
                 "standings": standings,
             }
         )
@@ -140,6 +148,7 @@ def from_records(records: list[dict]) -> list[Tournament]:
                 top_cut=record["top_cut"],
                 standings=tuple(standings),
                 cut_player_ids=frozenset(record["cut"]),
+                cut_known=record.get("cut_known", True),
             )
         )
     return tournaments

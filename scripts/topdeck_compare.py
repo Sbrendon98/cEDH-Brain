@@ -9,9 +9,11 @@ from cedh_brain.fieldstats import (
     commander_entries,
     conversion_rate,
     conversion_score,
+    coverage,
     entry_stats,
     is_reliable,
     meta_share,
+    selection_gap,
     win_rate,
 )
 from cedh_brain.snapshot import Snapshot
@@ -34,6 +36,8 @@ def report(
     snapshot = Snapshot(path)
     span = snapshot.span()
     print(f"snapshot: {len(snapshot.tournaments())} tournaments, from {span[0] if span else 0} to {span[1] if span else 0}")
+    print(f"coverage: {100 * coverage(snapshot)['share']:.1f}% of entries have a complete deck")
+    print(f"selection gap: {selection_gap(snapshot)}")
     stats = entry_stats(commander_entries(snapshot, commander))
     if stats is None:
         print(f"{commander}: no entries in this snapshot")
