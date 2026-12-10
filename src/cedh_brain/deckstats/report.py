@@ -47,6 +47,7 @@ EDHTOP16_CREDIT = "Deck list from EDHTop16"
 NO_COMMANDER = "no commander was found in the deck list, so Commander Spellbook was not asked"
 ACCESS_TURNS = (1, 2, 3)
 _MISSING_TAIL = "left out of the exact counts, but counted in the hand-odds library"
+ALMOST_LISTED = 10
 NO_COMBOS = ComboReport(included=(), almost_included=(), retrieved_at="")
 _COUNTED_CATEGORIES = (
     (COUNTERSPELL, "Counterspells"),
@@ -335,6 +336,20 @@ def _combo_line(combo: Combo) -> str:
     return f"{head} ({'; '.join(details)})" if details else head
 
 
+def _almost_lines(combos: ComboReport) -> list[str]:
+    almost = combos.almost_included
+    if not almost:
+        return []
+    lines = [
+        f"Almost included: {_plural(len(almost), 'combo')} one card away "
+        f"(listed by {combos.source}, not counted as included)"
+    ]
+    lines.extend(f"{combo.id}: {' + '.join(combo.cards)}" for combo in almost[:ALMOST_LISTED])
+    if len(almost) > ALMOST_LISTED:
+        lines.append(f"... and {len(almost) - ALMOST_LISTED} more (listed by {combos.source}, not counted as included)")
+    return lines
+
+
 def _combos_lines(report: DeckReport) -> list[str]:
     combos = report.combos
     if combos is None:
@@ -344,13 +359,7 @@ def _combos_lines(report: DeckReport) -> list[str]:
         f"retrieved {combos.retrieved_at}, exact)"
     ]
     lines.extend(_combo_line(combo) for combo in combos.included)
-    if combos.almost_included:
-        lines.append(
-            f"Almost included: {_plural(len(combos.almost_included), 'combo')} one card away "
-            f"(listed by {combos.source}, not counted as included)"
-        )
-        lines.extend(f"{combo.id}: {' + '.join(combo.cards)}" for combo in combos.almost_included)
-    return lines
+    return lines + _almost_lines(combos)
 
 
 # Profile

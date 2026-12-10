@@ -442,3 +442,43 @@ def test_a_large_deck_costs_at_most_ceil_of_names_over_seventy_five_requests(tmp
     report_for(tmp_path / "combos", source=text, store=store)
     assert len(fetch.calls) == 2
     assert [len(fetch.sent(call)) for call in range(2)] == [75, 24]
+
+
+def with_almost(tmp_path, count):
+    import dataclasses
+
+    from cedh_brain.combos import Combo, ComboReport
+
+    report = report_for(tmp_path)
+    almost = tuple(Combo(id=f"a-{n}", cards=(f"Card {n}", "Sol Ring")) for n in range(count))
+    combos = ComboReport(included=report.combos.included, almost_included=almost, retrieved_at="then")
+    return dataclasses.replace(report, combos=combos)
+
+
+def almost_lines(report):
+    return [line for line in lines_of(report, "Combos") if line.startswith("a-")]
+
+
+def test_only_the_first_ten_almost_included_combos_are_printed_with_the_count_of_the_rest(tmp_path):
+    report = with_almost(tmp_path, 25)
+    lines = lines_of(report, "Combos")
+    assert "Almost included: 25 combos one card away (listed by Commander Spellbook, not counted as included)" in lines
+    assert almost_lines(report) == [f"a-{n}: Card {n} + Sol Ring" for n in range(10)]
+    assert lines[-1] == "... and 15 more (listed by Commander Spellbook, not counted as included)"
+
+
+@pytest.mark.parametrize("count", [10, 1])
+def test_ten_or_fewer_almost_included_combos_are_all_printed_without_a_more_line(tmp_path, count):
+    report = with_almost(tmp_path, count)
+    assert len(almost_lines(report)) == count
+    assert not any(line.startswith("... and") for line in lines_of(report, "Combos"))
+
+
+def test_no_almost_included_combos_print_no_section_lines(tmp_path):
+    lines = lines_of(with_almost(tmp_path, 0), "Combos")
+    assert not any(line.startswith(("Almost included", "a-", "...")) for line in lines)
+
+
+def test_to_dict_keeps_every_almost_included_combo(tmp_path):
+    data = with_almost(tmp_path, 25).to_dict()
+    assert [combo["id"] for combo in data["combos"]["almost_included"]] == [f"a-{n}" for n in range(25)]
