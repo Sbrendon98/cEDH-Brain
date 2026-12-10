@@ -4,7 +4,7 @@ from contextlib import redirect_stdout
 import pytest
 
 from cedh_brain.sources.topdeck import SECONDS_BETWEEN_REQUESTS, TopDeckClient
-from scripts.topdeck_fetch import fetch_snapshot, print_summary
+from scripts.topdeck_fetch import fetch_snapshot, parse_args, print_summary
 
 
 class RecordingClient:
@@ -85,3 +85,7 @@ def test_fetch_counts_malformed_records_it_skips(tmp_path):
 
     summary = fetch_snapshot(Malformed(), tmp_path / "snap.jsonl.gz", days=1, window_days=1, now=1_700_200_000)
     assert summary["skipped malformed records"] == 1
+
+
+def test_the_default_window_is_fourteen_days():
+    assert parse_args([]).window_days == 14

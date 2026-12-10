@@ -5,7 +5,7 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from cedh_brain.config import data_dir
+from cedh_brain.config import snapshot_path
 from cedh_brain.fieldstats import (
     commander_entries,
     conversion_rate,
@@ -123,7 +123,7 @@ def main() -> None:
     parser.add_argument("--reference-entries", type=int)
     parser.add_argument("--reference-days", type=int)
     args = parser.parse_args()
-    path = Path(args.snapshot) if args.snapshot else data_dir() / "topdeck" / "snapshot.jsonl.gz"
+    path = Path(args.snapshot) if args.snapshot else snapshot_path()
     report(path, args.commander, reference_entries=args.reference_entries, reference_days=args.reference_days)
 
 

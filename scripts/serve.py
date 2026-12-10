@@ -5,7 +5,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from cedh_brain.config import data_dir
+from cedh_brain.config import snapshot_path
 from cedh_brain.server import create_server
 
 
@@ -20,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--snapshot", default=None)
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args(argv)
-    path = Path(args.snapshot) if args.snapshot else data_dir() / "topdeck" / "snapshot.jsonl.gz"
+    path = Path(args.snapshot) if args.snapshot else snapshot_path()
     message = missing_snapshot(path)
     if message:
         print(message, file=sys.stderr)

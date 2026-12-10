@@ -196,6 +196,7 @@ def test_span_ignores_unknown_start_dates(tmp_path):
         ]
     )
     assert snapshot.span() == (1_700_000_000, 1_700_000_000)
+    assert [t.tid for t in snapshot.tournaments()] == ["t1", "t2"]
 
 
 def test_unknown_records_round_trip(tmp_path):
@@ -241,3 +242,36 @@ def test_a_tournament_without_an_id_is_skipped():
     skipped = Skipped()
     assert normalise([{"standings": []}], skipped=skipped) == []
     assert skipped.count == 1
+
+
+def test_loaded_decks_share_repeated_card_tuples(tmp_path):
+    path = tmp_path / "s.jsonl.gz"
+    decks = tuple(
+        Standing(f"p{i}", f"p{i}", 1, 1, 1, ("Kinnan, Bonder Prodigy",), (("Forest", "0c", 99),)) for i in range(2)
+    )
+    snapshot = Snapshot(path)
+    snapshot.merge([Tournament("t1", "Cup", 1_700_000_000, 0, decks, frozenset())])
+    snapshot.save()
+    first, second = Snapshot(path).tournaments()[0].standings
+    assert first.cards == second.cards
+    assert first.cards[0] is second.cards[0]
+
+
+def test_saving_without_new_tournaments_does_not_rewrite_the_file(tmp_path, monkeypatch):
+    import cedh_brain.snapshot as snapshot_module
+
+    path = tmp_path / "s.jsonl.gz"
+    tournament = Tournament("t1", "Cup", 1_700_000_000, 0, (kinnan_entry(),), frozenset())
+    snapshot = Snapshot(path)
+    snapshot.merge([tournament])
+    snapshot.save()
+    before = path.read_bytes()
+    reloaded = Snapshot(path)
+    assert reloaded.merge([tournament]) == 0
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("save must not rewrite an unchanged snapshot")
+
+    monkeypatch.setattr(snapshot_module.gzip, "open", refuse)
+    reloaded.save()
+    assert path.read_bytes() == before

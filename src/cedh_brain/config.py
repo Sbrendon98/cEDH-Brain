@@ -12,6 +12,10 @@ def data_dir() -> Path:
     return Path(os.environ.get("CEDH_BRAIN_DATA", PROJECT_ROOT / "data"))
 
 
+def snapshot_path() -> Path:
+    return data_dir() / "topdeck" / "snapshot.jsonl.gz"
+
+
 def load_secret(name: str) -> str:
     try:
         lines = SECRETS_FILE.read_text().splitlines()

@@ -5,7 +5,7 @@ import argparse
 import time
 from pathlib import Path
 
-from cedh_brain.config import data_dir, load_secret
+from cedh_brain.config import load_secret, snapshot_path
 from cedh_brain.fieldstats import coverage
 from cedh_brain.snapshot import Skipped, Snapshot, is_complete, normalise
 from cedh_brain.sources.topdeck import SECONDS_BETWEEN_REQUESTS, TopDeckClient
@@ -53,7 +53,7 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
         "requests": requests,
         "tournaments received": tournaments_received,
         "seconds": round(time.monotonic() - started),
-        "bytes on disk": path.stat().st_size,
+        "bytes on disk": path.stat().st_size if path.exists() else 0,
         "tournaments": len(tournaments),
         "entries": len(standings),
         "entries with a complete deck": sum(1 for standing in standings if is_complete(standing)),
@@ -85,13 +85,22 @@ def positive_int(text: str) -> int:
     return value
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--days", type=positive_int, default=365)
-    parser.add_argument("--window-days", type=positive_int, default=30)
+    parser.add_argument("--days", type=positive_int, default=365, help="how many days back to download")
+    parser.add_argument(
+        "--window-days",
+        type=positive_int,
+        default=14,
+        help="days per request; 45 is the proven ceiling and 60 returns HTTP 500",
+    )
     parser.add_argument("--out", default=None)
-    args = parser.parse_args()
-    path = Path(args.out) if args.out else data_dir() / "topdeck" / "snapshot.jsonl.gz"
+    return parser.parse_args(argv)
+
+
+def main() -> None:
+    args = parse_args()
+    path = Path(args.out) if args.out else snapshot_path()
     client = TopDeckClient(load_secret("TOPDECK_API_KEY"))
     summary = fetch_snapshot(client, path, days=args.days, window_days=args.window_days)
     print_summary(summary)

@@ -134,13 +134,14 @@ document.getElementById("form").onsubmit = e => {
 
 class Handler(BaseHTTPRequestHandler):
     snapshot: Snapshot
+    summary: dict
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         if parsed.path == "/":
             self._send(200, PAGE.encode(), "text/html; charset=utf-8")
         elif parsed.path == "/api/summary":
-            self._send_json(summary_data(self.snapshot))
+            self._send_json(self.summary)
         elif parsed.path == "/api/commander":
             name = urllib.parse.parse_qs(parsed.query).get("name", [""])[0]
             self._send_json(commander_data(self.snapshot, name))
@@ -163,5 +164,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def create_server(snapshot_path: Path, port: int = 0) -> ThreadingHTTPServer:
-    handler = type("Bound", (Handler,), {"snapshot": Snapshot(snapshot_path)})
+    snapshot = Snapshot(snapshot_path)
+    handler = type("Bound", (Handler,), {"snapshot": snapshot, "summary": summary_data(snapshot)})
     return ThreadingHTTPServer(("127.0.0.1", port), handler)

@@ -1,6 +1,7 @@
 """Tournament data from TopDeck.gg's documented API."""
 from __future__ import annotations
 
+import functools
 import json
 import time
 import urllib.error
@@ -14,25 +15,13 @@ GAME = "Magic: The Gathering"
 COLUMNS = ("name", "decklist", "wins", "draws", "losses")
 ROUNDS_TABLES = ("table", "players", "winner", "status")
 SECONDS_BETWEEN_REQUESTS = 13
+REQUEST_TIMEOUT = 120
 
 
 class TopDeckClient:
-    def __init__(self, api_key: str, fetch: Fetcher = default_fetch) -> None:
+    def __init__(self, api_key: str, fetch: Fetcher | None = None) -> None:
         self.api_key = api_key
-        self.fetch = fetch
-
-    def search_tournaments(
-        self, *, format: str = "EDH", days: int = 365, participant_min: int | None = None
-    ) -> list[dict]:
-        body: dict = {
-            "game": GAME,
-            "format": format,
-            "last": days,
-            "columns": list(COLUMNS),
-        }
-        if participant_min is not None:
-            body["participantMin"] = participant_min
-        return self._query(body)
+        self.fetch = fetch if fetch is not None else functools.partial(default_fetch, timeout=REQUEST_TIMEOUT)
 
     def wait(self, seconds: float) -> None:
         time.sleep(seconds)
