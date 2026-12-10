@@ -51,9 +51,13 @@ def test_each_row_is_the_same_comparison_as_the_in_field_package_analysis(pairs)
     assert row.evidence == own.evidence
 
 
-def test_the_reason_no_pooled_average_is_stated(pairs):
+def test_the_reason_no_pooled_average_is_stated_exactly(pairs):
     result = package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA})
-    assert "pool" in result.reason and "commander" in result.reason
+    assert result.reason == (
+        "No average over all commanders is given: each commander has its own decks, cut rates and players, so one "
+        "pooled number would mix them and say little about any one commander. Each row is compared only with its own "
+        "commander's other decks."
+    )
 
 
 def test_a_card_of_the_home_commander_cannot_be_in_the_package(pairs):
@@ -138,7 +142,7 @@ def test_min_players_drops_the_small_tournaments_before_any_set_is_counted():
     assert [row.label for row in rows] == [TWO]
 
 
-def test_the_snapshot_is_read_once_whatever_the_number_of_commander_sets(monkeypatch, pairs):
+def test_the_tournaments_are_listed_once_whatever_the_number_of_commander_sets(monkeypatch, pairs):
     reads = []
     original = Snapshot.tournaments
 
@@ -165,3 +169,25 @@ def test_only_a_set_with_a_matching_deck_is_analysed(monkeypatch):
     rows = package_elsewhere(snap, ["Card X"], [], None, None, {HOME}).rows
     assert [row.label for row in rows] == [ONE]
     assert analysed == [(ONE,)]
+
+
+def test_since_days_drops_a_set_that_only_played_before_the_window_and_keeps_a_recent_one():
+    snap = hand_built(
+        event("recent", [seat("a", ONE, "Card X"), seat("b", ONE)]),
+        event("old", [seat("c", TWO, "Card X"), seat("d", TWO)], days_ago=200),
+    )
+    windowed = package_elsewhere(snap, ["Card X"], [], 180, None, {HOME}).rows
+    everything = package_elsewhere(snap, ["Card X"], [], None, None, {HOME}).rows
+    assert [row.label for row in windowed] == [ONE]
+    assert [row.label for row in everything] == [ONE, TWO]
+
+
+def test_min_players_changes_the_counts_of_a_set_that_is_kept():
+    snap = hand_built(
+        event("small", [seat("a", ONE, "Card X"), seat("b", ONE)]),
+        event("big", [seat("c", ONE, "Card X"), seat("d", ONE), seat("e", ONE), seat("f", TWO)]),
+    )
+    everything = {row.label: row for row in package_elsewhere(snap, ["Card X"], [], None, None, {HOME}).rows}
+    large = {row.label: row for row in package_elsewhere(snap, ["Card X"], [], None, 3, {HOME}).rows}
+    assert (everything[ONE].decks, everything[ONE].field_decks) == (2, 5)
+    assert (large[ONE].decks, large[ONE].field_decks) == (1, 3)
