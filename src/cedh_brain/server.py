@@ -163,7 +163,9 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def create_server(snapshot_path: Path, port: int = 0) -> ThreadingHTTPServer:
+def create_server(snapshot_path: Path, port: int = 0, since_days: int | None = None) -> ThreadingHTTPServer:
     snapshot = Snapshot(snapshot_path)
+    if since_days is not None:
+        snapshot = snapshot.last_days(since_days)
     handler = type("Bound", (Handler,), {"snapshot": snapshot, "summary": summary_data(snapshot)})
     return ThreadingHTTPServer(("127.0.0.1", port), handler)

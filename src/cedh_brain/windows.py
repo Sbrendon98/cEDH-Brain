@@ -1,6 +1,7 @@
 """Date windows for bulk downloads."""
 from __future__ import annotations
 
+import argparse
 import time
 
 DAY_SECONDS = 86400
@@ -22,3 +23,10 @@ def split(start: int, end: int, days: int = 30) -> list[tuple[int, int]]:
         windows.append((cursor, stop))
         cursor = stop
     return windows
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return value

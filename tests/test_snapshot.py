@@ -282,3 +282,19 @@ def test_a_cut_whose_players_match_no_standing_is_unknown_not_a_miss():
     raw[0]["standings"][0].pop("id")
     rounds = [{"TID": "t1", "rounds": [{"round": "Top 4", "tables": [{"players": [{"id": "p1"}]}]}]}]
     assert normalise(raw, rounds, now=1_800_000_000)[0].cut_known is False
+
+
+def test_since_keeps_tournaments_from_that_time_onwards_and_leaves_the_original_alone(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge(
+        [
+            Tournament("old", "Old", 100, 0, (), frozenset()),
+            Tournament("edge", "Edge", 200, 0, (), frozenset()),
+            Tournament("new", "New", 300, 0, (), frozenset()),
+            Tournament("undated", "Undated", None, 0, (), frozenset()),
+        ]
+    )
+    window = snapshot.since(200)
+    assert [t.tid for t in window.tournaments()] == ["edge", "new"]
+    assert window.span() == (200, 300)
+    assert len(snapshot.tournaments()) == 4

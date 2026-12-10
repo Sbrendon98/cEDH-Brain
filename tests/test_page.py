@@ -143,3 +143,26 @@ def test_two_summary_requests_compute_the_summary_once(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_the_server_can_be_limited_to_the_last_days(tmp_path):
+    day = 86_400
+    path = tmp_path / "s.jsonl.gz"
+    snapshot = Snapshot(path)
+    mine = Standing("p", "p", 2, 1, 1, (KINNAN,), (("Forest", "0c", 99),))
+    snapshot.merge(
+        [
+            Tournament("old", "Old", 1_700_000_000, 0, (mine,), frozenset()),
+            Tournament("new", "New", 1_700_000_000 + 400 * day, 0, (mine,), frozenset()),
+        ]
+    )
+    snapshot.save()
+    server = create_server(path, 0, since_days=30)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        assert json.loads(urllib.request.urlopen(base + "/api/summary").read())["tournaments"] == 1
+    finally:
+        server.shutdown()
+        server.server_close()

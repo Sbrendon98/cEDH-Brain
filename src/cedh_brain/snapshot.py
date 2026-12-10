@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from cedh_brain.windows import DAY_SECONDS
+
 DECK_SIZE = 100
 
 
@@ -220,9 +222,10 @@ def from_records(records: Iterable[dict], *, card_cache: dict[tuple, tuple] | No
 
 
 class Snapshot:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, tournaments: Iterable[Tournament] | None = None) -> None:
         self.path = path
-        self._by_tid: dict[str, Tournament] = {t.tid: t for t in self._read()}
+        saved = self._read() if tournaments is None else tournaments
+        self._by_tid: dict[str, Tournament] = {t.tid: t for t in saved}
         self._sorted: list[Tournament] | None = None
         self._unsaved = 0
 
@@ -261,6 +264,15 @@ class Snapshot:
                 handle.write(json.dumps(record, separators=(",", ":")) + "\n")
         temporary.replace(self.path)
         self._unsaved = 0
+
+    def since(self, start: int) -> Snapshot:
+        """A copy holding tournaments that began at or after start; undated ones cannot be placed and are left out."""
+        return Snapshot(self.path, (t for t in self._by_tid.values() if t.started_at is not None and t.started_at >= start))
+
+    def last_days(self, days: int) -> Snapshot:
+        """The last days before the newest saved tournament, the same anchor the comparison with a saved page uses."""
+        span = self.span()
+        return self if span is None else self.since(span[1] - days * DAY_SECONDS)
 
     def span(self) -> tuple[int, int] | None:
         starts = [t.started_at for t in self._by_tid.values() if t.started_at is not None]

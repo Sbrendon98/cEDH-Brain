@@ -72,3 +72,22 @@ def test_compare_says_no_tournaments_for_an_empty_snapshot(tmp_path):
     text = out.getvalue()
     assert "no tournaments" in text
     assert "0 to 0" not in text
+
+
+def test_compare_can_look_at_the_last_days_only(tmp_path):
+    day = 86_400
+    mine = lambda wins: Standing("p", "p", wins, 0, 0, (KINNAN,), (("Forest", "0c", 99),))
+    path = saved(
+        tmp_path,
+        [
+            Tournament("old", "Old", 1_700_000_000, 0, (mine(0),), frozenset()),
+            Tournament("new", "New", 1_700_000_000 + 400 * day, 0, (mine(3),), frozenset()),
+        ],
+    )
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(path, KINNAN, since_days=30)
+    text = out.getvalue()
+    assert "window: last 30 days" in text
+    assert "entries: 1 (" in text
+    assert "win rate: 100.0% (3 games" in text

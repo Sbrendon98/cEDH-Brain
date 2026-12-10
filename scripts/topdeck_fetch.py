@@ -9,7 +9,7 @@ from cedh_brain.config import load_secret, snapshot_path
 from cedh_brain.fieldstats import coverage
 from cedh_brain.snapshot import Skipped, Snapshot, is_complete, normalise
 from cedh_brain.sources.topdeck import SECONDS_BETWEEN_REQUESTS, TopDeckClient
-from cedh_brain.windows import split, unix_days_ago
+from cedh_brain.windows import positive_int, split, unix_days_ago
 
 ATTRIBUTION = "Data provided by TopDeck.gg"
 
@@ -76,13 +76,6 @@ def print_summary(summary: dict) -> None:
             continue
         print(f"{name}: {value} ({value} {UNITS.get(name, name)}, exact)")
     print(ATTRIBUTION)
-
-
-def positive_int(text: str) -> int:
-    value = int(text)
-    if value <= 0:
-        raise argparse.ArgumentTypeError("must be positive")
-    return value
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
