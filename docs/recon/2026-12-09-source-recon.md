@@ -287,3 +287,42 @@ Run on the plan 3 branch with the same tools as plan 2 (`tree-sitter-language-pa
 - Modal double-faced cards with a land back are never counted as lands or as mana sources; transform cards with a land back are counted by their produced mana.
 - Counted categories are text rules; tutors and effects they do not recognise are not categorised, which the report says.
 - Source shares count all five colors, which is misleading for a two-color deck with five-color producers.
+
+## Plan 4 calibration and live checks
+
+Run on 2026-12-10 from the `plan-4-ratings` branch, over the full 180-day tournament snapshot (TopDeck.gg, local). `field` = 3,460 Kinnan entries, 1,547 distinct players.
+
+### Calibration (Task 8 step 2), before-and-after the working thresholds
+
+The plan's working thresholds (Strong at `>= +0.01` shrunk win rate with `low > 0`, Sub-optimal mirrored, Hidden Gem `>= +0.01` with `low > 0`, High Performer `>= +0.005`) were left UNCHANGED: the distribution shows no clear reason to move them, and tuning to match a page is forbidden by the plan. Recorded instead.
+
+- 337 of the 1,092 field cards meet both sample minimums (30 decks with, 30 without, 5 players per side) and are rated. `tau2 = 0.000876` (real between-card spread, not pure noise).
+- `win_delta.shrunk` deciles: −7.4, −3.2, −2.1, −1.5, −0.7, +0.3, +0.8, +1.7, +2.7, +3.9, +6.5 points.
+- Ratings across all 1,092 cards: Strong 67, Average 207, Sub-optimal 63, Not enough data 755 (so 20% of the RATED cards are Strong and 19% Sub-optimal — slightly above the plan's '5 to 15%' aim; this is recorded, not fixed, because the reference match below is already good and the plan says to change a threshold only for a clear reason).
+
+### Check against the saved cedh.io Turbo Boy page (Task 8 step 3)
+
+The saved page (git-ignored, one deck's snapshot; its date range is not recorded in the file) lists for this Kinnan deck: Hidden Gems `Sanctum Weaver +4.92%`, `Disciple of Freyalise // Garden of Freyalise +4.88%`, `Prime Speaker Vannifar +3.60%`, `Knacksaw Clique +2.90%`; High Performer `Gene Pollinator +1.28%`; Consider Cutting `Muddle the Mixture` (4% play), `Urza's Saga` (6%), `Pia, Aether Ascetic` (12%), `Walking Ballista` (22%), `Shifting Woodland`; Popular Cards Missing `Verdant Catacombs` 73% play, `High Fae Trickster` 66%, `Commandeer` 57%, `Mirrormade` 52%, `Flash Photography`.
+
+Ours (same commander, last 180 days; deck = the owner's `tests/fixtures/spellbook/kinnan-decklist.txt` working list):
+
+| Group | Agrees | Notes |
+|---|---|---|
+| Hidden Gems | **Sanctum Weaver +5.24 points is our #1**, matching the page's #1 (+4.92) in sign and size | Different unpublished shrinkage and window, so size is approximate only. |
+| | Knacksaw Clique is our HIGH PERFOMER at +3.76, the page's HIDDEN GEM at +2.90 | Its play rate crosses our 25% popular/popular boundary but not the page's; a threshold-line difference, not a contradiction. |
+| Consider Cutting | **Muddle the Mixture and Walking Ballista both appear** (ours −4.64 and −3.97 points) | Matches the page's two named cards. The page's other three (Urza's Saga, Pia, Shifting Woodland) are below our play-rate floor for a Star, so they fall out differently. |
+| High Performers | no overlap with the page's one example (Gene Pollinator) | Small group; top-5 differences are expected. |
+| Popular Cards Missing | ours lists Flusterstorm, Clever Impersonator, Swan Song, Rhystic Study, Fellwar Stone; the page lists fetch-lands and free counters (Verdant Catacombs, High Fae Trickster, Commandeer, Mirrormade) | Different missing set — the deck differs from the saved 'Turbo Boy' snapshot, and play-rate windows differ. Not a contradiction. |
+
+Conclusion: the strongest signals agree (Sanctum Weaver as the top Hidden Gem, Muddle the Mixture and Walking Ballista in Consider Cutting). We do NOT claim the page's numbers are reproduced — its shrinkage formula is unpublished and its date range unknown — only that the named strong signals match in direction and rough size.
+
+### Live checks (Task 8 step 4)
+
+- `scripts/deck_ratings.py` on the owner's Archidekt deck `https://archidekt.com/decks/28932326/cedh_artifact_kinnan_deck` (Unlisted): exit 0, four sections + credits, about 46 s. Deck stayed Unlisted.
+- The same script and `deck_report.py` both load and run; one Commander Spellbook pool request was made (the plan's one approved request) and the Scryfall requests reused the master card cache.
+- The report prints exactly once `Data provided by TopDeck.gg` with `Combos from Commander Spellbook` and `Card data from Scryfall`.
+
+### Gates and a live-run defect found (completing Task 8 step 1)
+
+- crapper: after splitting `combo_associations` (was 15) worst complexity is 9 (`_face_fields`, `_sources`, `tag_summary`). dryer clean.
+- A defect only a live run could find: `scripts/deck_ratings.py` imported shared helpers from `scripts.deck_report`, which works under pytest (which adds the project root to the path) but failed with `ModuleNotFoundError: No module named 'scripts'` when run as `uv run python scripts/deck_ratings.py`. The shared source-reading helpers moved to `src/cedh_brain/cli.py` (with byte-identical messages, pinned in `tests/test_cli.py`); both scripts now import them from the library.
