@@ -30,8 +30,10 @@ class ResolvedDeck:
 
 
 def resolve_deck(deck: Deck, store: CardStore) -> ResolvedDeck:
+    """Look every distinct name up in one call, so the store can ask for them in bulk."""
+    found = store.get_many(entry.name for entry in deck.all_entries())
     return ResolvedDeck(
         deck=deck,
-        commanders=tuple(ResolvedCard(entry, store.get(entry.name)) for entry in deck.commanders),
-        cards=tuple(ResolvedCard(entry, store.get(entry.name)) for entry in deck.cards),
+        commanders=tuple(ResolvedCard(entry, found[entry.name]) for entry in deck.commanders),
+        cards=tuple(ResolvedCard(entry, found[entry.name]) for entry in deck.cards),
     )

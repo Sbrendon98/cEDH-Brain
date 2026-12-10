@@ -7,19 +7,7 @@ import pytest
 
 from cedh_brain.cards.store import MIN_SECONDS_BETWEEN_REQUESTS, CardData, CardDataError, CardStore, _cache_path
 from tests.helpers import card
-
-
-def scryfall_card(name="Sol Ring", identity=("C",), legalities=None):
-    return {
-        "name": name,
-        "mana_cost": "{1}",
-        "cmc": 1,
-        "type_line": "Artifact",
-        "oracle_text": "{T}: Add {C}{C}.",
-        "color_identity": list(identity),
-        "legalities": legalities or {"commander": "legal"},
-        "image_uris": {"normal": "https://example.test/sol-ring.jpg"},
-    }
+from tests.scryfall_fakes import COLLECTION_SAMPLE, CollectionFetcher, scryfall_card
 
 
 class SavedResponses:
@@ -391,3 +379,297 @@ def test_back_is_land_only_for_a_modal_card_whose_back_face_is_a_land(layout, ty
     data = card("X", type_line=type_line, front_type_line=front, layout=layout)
 
     assert data.back_is_land is expected
+
+
+# get_many: Scryfall's collection route, up to 75 cards per request
+
+ESIKA_FULL = "Esika, God of the Tree // The Prismatic Bridge"
+ESIKA_FRONT = "Esika, God of the Tree"
+SAMPLE_NAMES = [
+    "Sol Ring",
+    "Kinnan, Bonder Prodigy",
+    ESIKA_FULL,
+    ESIKA_FRONT,
+    "Boseiju, Who Endures",
+    "Counterspell",
+    "This Card Does Not Exist",
+    "Faeburrow Elder",
+]
+
+
+class Saved:
+    """Serves the saved collection response as it is, whatever was asked."""
+
+    def __init__(self, payload=COLLECTION_SAMPLE):
+        self.payload = payload
+        self.calls = []
+
+    def __call__(self, url, headers, body=None):
+        self.calls.append((url, headers, body))
+        return json.dumps(self.payload).encode() if not isinstance(self.payload, bytes) else self.payload
+
+
+def sample_pool():
+    return COLLECTION_SAMPLE["data"]
+
+
+def numbered_cards(count):
+    return [scryfall_card(f"Card {number:03d}") for number in range(count)]
+
+
+def test_all_the_names_go_in_one_post_that_sends_front_faces_and_matches_results_back(cache_dir):
+    fetch = Saved()
+    found = CardStore(cache_dir, fetch).get_many(SAMPLE_NAMES)
+    assert len(fetch.calls) == 1
+    url, headers, body = fetch.calls[0]
+    assert url == "https://api.scryfall.com/cards/collection"
+    assert headers["Content-Type"] == "application/json"
+    assert headers["User-Agent"].startswith("cedh-brain/")
+    assert headers["Accept"] == "application/json"
+    sent = [item["name"] for item in json.loads(body)["identifiers"]]
+    assert all(set(item) == {"name"} for item in json.loads(body)["identifiers"])
+    # Eight requested names, two of them the same card: seven distinct front faces.
+    assert sent == [
+        "Sol Ring",
+        "Kinnan, Bonder Prodigy",
+        ESIKA_FRONT,
+        "Boseiju, Who Endures",
+        "Counterspell",
+        "This Card Does Not Exist",
+        "Faeburrow Elder",
+    ]
+    assert list(found) == SAMPLE_NAMES
+    assert found["Sol Ring"].name == "Sol Ring"
+    assert found["Faeburrow Elder"].name == "Faeburrow Elder"
+    assert found["This Card Does Not Exist"] is None
+
+
+def test_a_double_faced_card_asked_by_full_name_and_by_front_face_is_the_same_card(cache_dir):
+    found = CardStore(cache_dir, Saved()).get_many([ESIKA_FULL, ESIKA_FRONT])
+    assert found[ESIKA_FULL] is not None
+    assert found[ESIKA_FULL].name == ESIKA_FULL
+    assert found[ESIKA_FRONT] == found[ESIKA_FULL]
+
+
+def test_the_front_face_is_matched_without_regard_to_case(cache_dir):
+    fetch = CollectionFetcher(sample_pool())
+    found = CardStore(cache_dir, fetch).get_many(["sol RING", "ESIKA, god of the tree // the prismatic bridge"])
+    assert found["sol RING"].name == "Sol Ring"
+    assert found["ESIKA, god of the tree // the prismatic bridge"].name == ESIKA_FULL
+
+
+def test_a_card_scryfall_does_not_know_is_cached_as_not_found(cache_dir):
+    fetch = Saved()
+    store = CardStore(cache_dir, fetch)
+    assert store.get_many(["This Card Does Not Exist"]) == {"This Card Does Not Exist": None}
+    record = json.loads(_cache_path(cache_dir, "This Card Does Not Exist").read_text())
+    assert record["found"] is False and record["card"] is None and record["retrieved_at"]
+    assert record["name"] == "This Card Does Not Exist"
+    assert store.get_many(["This Card Does Not Exist"]) == {"This Card Does Not Exist": None}
+    assert store.get("This Card Does Not Exist") is None
+    assert len(fetch.calls) == 1
+
+
+def test_a_warm_cache_makes_no_request_and_get_is_a_cache_hit_afterwards(cache_dir):
+    fetch = Saved()
+    CardStore(cache_dir, fetch).get_many(SAMPLE_NAMES)
+    again = Saved(b"unused")
+    fresh = CardStore(cache_dir, again)
+    found = fresh.get_many(SAMPLE_NAMES)
+    assert again.calls == []
+    assert found["Counterspell"].name == "Counterspell"
+    assert fresh.get("Counterspell") == found["Counterspell"]
+    assert fresh.get(ESIKA_FULL).name == ESIKA_FULL
+    assert fresh.retrieved_at("Sol Ring")
+    assert again.calls == []
+
+
+def test_get_after_get_many_makes_no_request(cache_dir):
+    fetch = Saved()
+    store = CardStore(cache_dir, fetch)
+    store.get_many(["Sol Ring"])
+    assert store.get("Sol Ring").name == "Sol Ring"
+    assert len(fetch.calls) == 1
+
+
+def test_a_partly_warm_cache_requests_only_the_missing_names(cache_dir):
+    CardStore(cache_dir, CollectionFetcher(sample_pool())).get_many(["Sol Ring", "Counterspell"])
+    fetch = CollectionFetcher(sample_pool())
+    found = CardStore(cache_dir, fetch).get_many(["Sol Ring", "Counterspell", "Boseiju, Who Endures", "Nope"])
+    assert len(fetch.calls) == 1
+    assert fetch.sent() == ["Boseiju, Who Endures", "Nope"]
+    assert found["Sol Ring"].name == "Sol Ring"
+    assert found["Boseiju, Who Endures"].name == "Boseiju, Who Endures"
+    assert found["Nope"] is None
+
+
+def test_repeated_and_no_names_ask_once_and_nothing(cache_dir):
+    fetch = CollectionFetcher(sample_pool())
+    store = CardStore(cache_dir, fetch)
+    assert store.get_many([]) == {}
+    assert store.get_many(iter(["Sol Ring", "Sol Ring", "Sol Ring"])) == {"Sol Ring": store.get("Sol Ring")}
+    assert fetch.sent() == ["Sol Ring"]
+    assert len(fetch.calls) == 1
+
+
+def test_seventy_six_names_make_two_posts_of_seventy_five_and_one(cache_dir):
+    cards = numbered_cards(76)
+    fetch = CollectionFetcher(cards)
+    names = [card["name"] for card in cards]
+    found = CardStore(cache_dir, fetch).get_many(names)
+    assert [len(fetch.sent(call)) for call in range(len(fetch.calls))] == [75, 1]
+    assert fetch.sent(0) == names[:75] and fetch.sent(1) == names[75:]
+    assert [found[name].name for name in names] == names
+
+
+def test_seventy_five_names_are_one_post(cache_dir):
+    cards = numbered_cards(75)
+    fetch = CollectionFetcher(cards)
+    CardStore(cache_dir, fetch).get_many([card["name"] for card in cards])
+    assert len(fetch.calls) == 1
+
+
+def test_two_names_with_one_front_face_count_once_toward_the_limit(cache_dir):
+    cards = numbered_cards(75)
+    fetch = CollectionFetcher(cards)
+    names = [card["name"] for card in cards] + [cards[0]["name"] + " // Back"]
+    found = CardStore(cache_dir, fetch).get_many(names)
+    assert len(fetch.calls) == 1
+    assert found[names[-1]].name == "Card 000"
+
+
+def test_results_are_matched_back_when_the_response_order_differs(cache_dir):
+    fetch = CollectionFetcher(sample_pool(), reverse=True)
+    names = ["Sol Ring", "Kinnan, Bonder Prodigy", "Counterspell", "Faeburrow Elder"]
+    found = CardStore(cache_dir, fetch).get_many(names)
+    assert {name: found[name].name for name in names} == {name: name for name in names}
+    assert list(found) == names
+
+
+def test_the_saved_response_in_a_shuffled_order_still_matches(cache_dir):
+    shuffled = dict(COLLECTION_SAMPLE, data=COLLECTION_SAMPLE["data"][::-1])
+    found = CardStore(cache_dir, Saved(shuffled)).get_many(SAMPLE_NAMES)
+    assert found["Sol Ring"].name == "Sol Ring"
+    assert found[ESIKA_FRONT].name == ESIKA_FULL
+    assert found["Faeburrow Elder"].name == "Faeburrow Elder"
+
+
+def test_a_name_in_neither_list_is_a_card_data_error_and_its_answer_is_not_cached(cache_dir):
+    payload = {"object": "list", "not_found": [], "data": [scryfall_card("Sol Ring")]}
+    store = CardStore(cache_dir, Saved(payload))
+    with pytest.raises(CardDataError, match="Mana Crypt"):
+        store.get_many(["Sol Ring", "Mana Crypt"])
+    assert not _cache_path(cache_dir, "Mana Crypt").exists()
+    assert store._read("Mana Crypt") is None
+    assert store.get_many(["Sol Ring"])["Sol Ring"].name == "Sol Ring"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"<html>",
+        b"[1]",
+        {},
+        {"data": []},
+        {"not_found": []},
+        {"data": {}, "not_found": []},
+        {"data": [], "not_found": {}},
+        {"data": [{"object": "card"}], "not_found": [{"name": "Mana Crypt"}]},
+        {"data": [scryfall_card("Sol Ring")], "not_found": [{"nom": "Mana Crypt"}]},
+        {"data": [scryfall_card("Sol Ring"), 7], "not_found": [{"name": "Mana Crypt"}]},
+    ],
+    ids=["not json", "a list", "empty", "no not_found", "no data", "data not a list", "not_found not a list", "card without a name", "not_found without a name", "card not an object"],
+)
+def test_an_answer_of_the_wrong_shape_is_a_card_data_error_and_caches_nothing(cache_dir, payload):
+    with pytest.raises(CardDataError, match="Scryfall request for 2 cards failed"):
+        CardStore(cache_dir, Saved(payload)).get_many(["Sol Ring", "Mana Crypt"])
+    assert not cache_dir.exists()
+
+
+def test_an_unreachable_scryfall_is_a_card_data_error_that_keeps_its_cause(cache_dir):
+    with pytest.raises(CardDataError, match="Scryfall request for Sol Ring failed") as raised:
+        CardStore(cache_dir, offline).get_many(["Sol Ring"])
+    assert isinstance(raised.value.__cause__, urllib.error.URLError)
+    assert not cache_dir.exists()
+
+
+def test_a_cache_directory_that_cannot_be_written_is_a_card_data_error_for_get_many(tmp_path):
+    blocker = tmp_path / "cache"
+    blocker.write_text("a file, not a directory")
+    with pytest.raises(CardDataError, match="cannot be written"):
+        CardStore(blocker, CollectionFetcher(sample_pool())).get_many(["Sol Ring"])
+
+
+def collection_bytes(*names):
+    return json.dumps({"object": "list", "not_found": [], "data": [scryfall_card(name) for name in names]}).encode()
+
+
+def test_a_rate_limit_on_the_post_waits_retry_after_once_and_retries_the_same_body(cache_dir):
+    time_ = FakeTime()
+    bodies = []
+
+    def fetch(url, headers, body=None):
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise rate_limited(url, "51")
+        return collection_bytes("Sol Ring")
+
+    found = store_with(cache_dir, fetch, time_).get_many(["Sol Ring"])
+    assert found["Sol Ring"].name == "Sol Ring"
+    assert time_.waits == [51.0]
+    assert len(bodies) == 2 and bodies[0] == bodies[1] and bodies[0] is not None
+
+
+def test_two_rate_limits_on_the_post_stop_with_the_seconds_to_wait_and_cache_nothing(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u", "51"), rate_limited("u", "77"), collection_bytes("Sol Ring"))
+    with pytest.raises(CardDataError, match="Scryfall is rate-limiting requests; try again after 77 seconds") as raised:
+        store_with(cache_dir, fetch, time_).get_many(["Sol Ring"])
+    assert time_.waits == [51.0]
+    assert len(fetch.calls) == 2
+    assert raised.value.__cause__.code == 429
+    assert not cache_dir.exists()
+
+
+def test_a_rate_limit_in_a_later_chunk_keeps_the_chunks_already_cached(cache_dir):
+    time_ = FakeTime()
+    cards = numbered_cards(76)
+    names = [card["name"] for card in cards]
+    inner = CollectionFetcher(cards)
+
+    def fetch(url, headers, body=None):
+        if inner.calls:
+            raise rate_limited(url)
+        return inner(url, headers, body)
+
+    with pytest.raises(CardDataError, match="rate-limiting"):
+        store_with(cache_dir, fetch, time_).get_many(names)
+    warm = CardStore(cache_dir, Answers())
+    assert [warm.get(name).name for name in names[:75]] == names[:75]
+    assert not _cache_path(cache_dir, names[75]).exists()
+
+
+def test_chunks_are_at_least_a_quarter_of_a_second_apart(cache_dir):
+    time_ = FakeTime()
+    cards = numbered_cards(151)
+    stamps = []
+    inner = CollectionFetcher(cards)
+
+    def fetch(url, headers, body=None):
+        stamps.append(time_.now)
+        return inner(url, headers, body)
+
+    store_with(cache_dir, fetch, time_).get_many([card["name"] for card in cards])
+    assert len(stamps) == 3
+    assert stamps[1] - stamps[0] >= 0.25 and stamps[2] - stamps[1] >= 0.25
+
+
+def test_the_single_route_is_still_get_named_and_has_no_body(cache_dir):
+    seen = []
+
+    def fetch(url, headers, body=None):
+        seen.append((url, body))
+        return json.dumps(scryfall_card()).encode()
+
+    CardStore(cache_dir, fetch).get("Sol Ring")
+    assert seen == [("https://api.scryfall.com/cards/named?exact=Sol%20Ring", None)]

@@ -24,8 +24,10 @@ SCRYFALL_SOL_RING = {
 def fake_fetch(url, headers, body=None):
     if "edhtop16.com" in url:
         return SISAY_PAGE
-    if "api.scryfall.com" in url:
-        return json.dumps(SCRYFALL_SOL_RING).encode()
+    if "api.scryfall.com/cards/collection" in url:
+        names = [item["name"] for item in json.loads(body)["identifiers"]]
+        data = [SCRYFALL_SOL_RING] if "Sol Ring" in names else []
+        return json.dumps({"object": "list", "data": data, "not_found": [{"name": n} for n in names if n != "Sol Ring"]}).encode()
     assert COMBO_URL in url, f"unexpected request: {url}"
     return COMBOS
 
@@ -187,7 +189,7 @@ def cache_card(tmp_path, saved):
 
 def test_a_card_store_that_cannot_read_card_data_is_reported(monkeypatch, deck_file, capsys):
     class Broken:
-        def get(self, name):
+        def get_many(self, names):
             raise CardDataError("disk full")
 
     monkeypatch.setattr(script, "make_store", lambda: Broken())
@@ -197,7 +199,7 @@ def test_a_card_store_that_cannot_read_card_data_is_reported(monkeypatch, deck_f
 @pytest.mark.parametrize("bug", [KeyError("bug"), ValueError("bug"), OSError("bug")])
 def test_a_bug_in_the_store_or_the_analysis_is_not_reported_as_card_data(monkeypatch, deck_file, bug):
     class Buggy:
-        def get(self, name):
+        def get_many(self, names):
             raise bug
 
     monkeypatch.setattr(script, "make_store", lambda: Buggy())

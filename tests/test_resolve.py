@@ -1,6 +1,11 @@
+import json
+import urllib.error
+from urllib.parse import unquote
+
 from cedh_brain.cards.resolve import ResolvedCard, ResolvedDeck, resolve_deck
-from cedh_brain.cards.store import CardData
+from cedh_brain.cards.store import CardData, CardStore
 from cedh_brain.deck import CardEntry, Deck
+from tests.scryfall_fakes import COLLECTION_SAMPLE, CollectionFetcher
 
 
 def card_data(name="Sol Ring"):
@@ -27,9 +32,10 @@ class FakeStore:
         self.cards = cards
         self.asked = []
 
-    def get(self, name):
-        self.asked.append(name)
-        return self.cards.get(name)
+    def get_many(self, names):
+        names = list(dict.fromkeys(names))
+        self.asked.append(names)
+        return {name: self.cards.get(name) for name in names}
 
 
 def test_resolve_deck_attaches_data_and_records_every_name():
@@ -69,3 +75,44 @@ def test_a_known_commander_is_not_missing():
     )
     resolved = resolve_deck(deck, FakeStore({"Kinnan, Bonder Prodigy": card_data()}))
     assert resolved.missing == ()
+
+
+def test_every_name_of_a_deck_is_asked_of_the_store_in_one_call():
+    deck = Deck(
+        commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander", tags=None),),
+        cards=(
+            CardEntry("Sol Ring", 1, "main", tags=None),
+            CardEntry("Counterspell", 1, "main", tags=None),
+            CardEntry("Sol Ring", 1, "main", tags=None),
+        ),
+    )
+    store = FakeStore({})
+    resolve_deck(deck, store)
+    assert store.asked == [["Kinnan, Bonder Prodigy", "Sol Ring", "Counterspell"]]
+
+
+def test_a_three_card_deck_costs_one_post_and_resolves_as_it_did_with_single_lookups(tmp_path):
+    deck = Deck(
+        commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander", tags=None),),
+        cards=(CardEntry("Sol Ring", 1, "main", tags=None), CardEntry("This Card Does Not Exist", 1, "main", tags=None)),
+    )
+    fetch = CollectionFetcher(COLLECTION_SAMPLE["data"])
+    resolved = resolve_deck(deck, CardStore(tmp_path / "bulk", fetch))
+    assert len(fetch.calls) == 1
+    assert fetch.sent() == ["Kinnan, Bonder Prodigy", "Sol Ring", "This Card Does Not Exist"]
+
+    def one_by_one(url, headers, body=None):
+        name = unquote(url.split("exact=")[1])
+        for card in COLLECTION_SAMPLE["data"]:
+            if card["name"] == name:
+                return json.dumps(card).encode()
+        raise urllib.error.HTTPError(url, 404, "not found", None, None)
+
+    single = CardStore(tmp_path / "single", one_by_one)
+    expected = ResolvedDeck(
+        deck=deck,
+        commanders=(ResolvedCard(deck.commanders[0], single.get("Kinnan, Bonder Prodigy")),),
+        cards=(ResolvedCard(deck.cards[0], single.get("Sol Ring")), ResolvedCard(deck.cards[1], None)),
+    )
+    assert resolved == expected
+    assert resolved.missing == ("This Card Does Not Exist",)

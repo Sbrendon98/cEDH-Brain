@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from cedh_brain.cards.resolve import resolve_deck
+from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
 from cedh_brain.deckstats import report as report_module
 from cedh_brain.deckstats.hands import hand_odds
@@ -16,6 +17,7 @@ from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import legality_warnings
 from tests.helpers import card
+from tests.scryfall_fakes import CollectionFetcher, scryfall_card
 
 FIXTURES = Path(__file__).parent / "fixtures"
 COMBOS = (FIXTURES / "spellbook" / "find-my-combos-kinnan.json").read_bytes()
@@ -49,8 +51,8 @@ class FakeStore:
     def __init__(self, cards):
         self.cards = {data.name: data for data in cards}
 
-    def get(self, name):
-        return self.cards.get(name)
+    def get_many(self, names):
+        return {name: self.cards.get(name) for name in names}
 
 
 def small_store():
@@ -415,3 +417,28 @@ def test_a_colour_with_a_single_listed_turn_still_prints_its_access_line(tmp_pat
     assert line_starting(lines, "Access to U on the play").startswith(
         "Access to U on the play (1 land source, 1 source in 8 cards): turn 1 87.5% lands / 87.5% any source (exact)"
     )
+
+
+def counting_store(tmp_path, names):
+    fetch = CollectionFetcher([scryfall_card(name) for name in names])
+    return CardStore(tmp_path / "cards", fetch), fetch
+
+
+def test_the_whole_report_costs_one_scryfall_request_cold_and_none_warm(tmp_path):
+    names = ["Kinnan, Bonder Prodigy", "Basalt Monolith", "Sol Ring", "Counterspell", "Beast Within", "Forest", "Island"]
+    store, fetch = counting_store(tmp_path, names)
+    report_for(tmp_path / "first", store=store)
+    assert len(fetch.calls) == 1
+    assert sorted(fetch.sent()) == sorted(names)
+    warm = CardStore(tmp_path / "cards", fetch)
+    report_for(tmp_path / "second", store=warm)
+    assert len(fetch.calls) == 1
+
+
+def test_a_large_deck_costs_at_most_ceil_of_names_over_seventy_five_requests(tmp_path):
+    names = [f"Card {number:03d}" for number in range(98)]
+    store, fetch = counting_store(tmp_path, ["Kinnan, Bonder Prodigy", *names])
+    text = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n" + "".join(f"1 {name}\n" for name in names)
+    report_for(tmp_path / "combos", source=text, store=store)
+    assert len(fetch.calls) == 2
+    assert [len(fetch.sent(call)) for call in range(2)] == [75, 24]

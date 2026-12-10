@@ -9,11 +9,14 @@ import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from cedh_brain.fetch import USER_AGENT, fetch as default_fetch, retry_delay
+from cedh_brain.snapshot import front_face
 
 SCRYFALD_NAMED = "https://api.scryfall.com/cards/named?exact="
+SCRYFALL_COLLECTION = "https://api.scryfall.com/cards/collection"
+COLLECTION_LIMIT = 75
 MIN_SECONDS_BETWEEN_REQUESTS = 0.25
 RATE_LIMIT_FALLBACK_SECONDS = 60.0
 
@@ -152,30 +155,30 @@ class CardStore:
         self._on_disk[name] = record
         return record
 
-    def _paced_fetch(self, url: str, headers: dict[str, str]) -> bytes:
+    def _paced_fetch(self, url: str, headers: dict[str, str], body: bytes | None = None) -> bytes:
         """One request, no sooner than MIN_SECONDS_BETWEEN_REQUESTS after the previous one."""
         if self._last_request is not None:
             remaining = MIN_SECONDS_BETWEEN_REQUESTS - (self.clock() - self._last_request)
             if remaining > 0:
                 self.wait(remaining)
         self._last_request = self.clock()
-        return self.fetch(url, headers)
+        return self.fetch(url, headers, body)
 
     @staticmethod
     def _rate_limit_seconds(error: urllib.error.HTTPError) -> float:
         """What Scryfall asked for in Retry-After, 60 s when it said nothing usable, at most five minutes."""
         return retry_delay(error.headers, RATE_LIMIT_FALLBACK_SECONDS, floor=0)
 
-    def _fetch(self, url: str, headers: dict[str, str]) -> bytes:
+    def _fetch(self, url: str, headers: dict[str, str], body: bytes | None = None) -> bytes:
         """Honour Scryfall's Retry-After once; a second rate limit stops with the time to wait."""
         try:
-            return self._paced_fetch(url, headers)
+            return self._paced_fetch(url, headers, body)
         except urllib.error.HTTPError as error:
             if error.code != 429:
                 raise
             self.wait(self._rate_limit_seconds(error))
         try:
-            return self._paced_fetch(url, headers)
+            return self._paced_fetch(url, headers, body)
         except urllib.error.HTTPError as error:
             if error.code != 429:
                 raise
@@ -215,6 +218,56 @@ class CardStore:
     def get(self, name: str) -> CardData | None:
         record = self._read(name) or self._download(name)
         return CardData.from_scryfall(record["card"]) if record["found"] else None
+
+    def get_many(self, names: Iterable[str]) -> dict[str, CardData | None]:
+        """Every distinct name's card, or None; only names not cached are asked of Scryfall, 75 per request."""
+        distinct = list(dict.fromkeys(names))
+        records = {name: self._read(name) for name in distinct}
+        unknown = [name for name in distinct if records[name] is None]
+        by_face: dict[str, list[str]] = {}
+        for name in unknown:
+            by_face.setdefault(front_face(name).casefold(), []).append(name)
+        faces = list(by_face)
+        for start in range(0, len(faces), COLLECTION_LIMIT):
+            chunk = {face: by_face[face] for face in faces[start : start + COLLECTION_LIMIT]}
+            records.update(self._download_collection(chunk))
+        return {name: CardData.from_scryfall(records[name]["card"]) if records[name]["found"] else None for name in distinct}
+
+    def _collection_records(self, chunk: dict[str, list[str]]) -> dict[str, dict]:
+        """One POST for these front faces (each with the names asking for it): a record per answered name."""
+        body = json.dumps({"identifiers": [{"name": front_face(names[0])} for names in chunk.values()]}).encode()
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Content-Type": "application/json"}
+        answer = json.loads(self._fetch(SCRYFALL_COLLECTION, headers, body))
+        data, not_found = answer["data"], answer["not_found"]
+        if not isinstance(data, list) or not isinstance(not_found, list):
+            raise TypeError("a collection answer needs a data list and a not_found list")
+        cards = {front_face(card["name"]).casefold(): card for card in reversed(data)}
+        missing = {front_face(item["name"]).casefold() for item in not_found}
+        records: dict[str, dict] = {}
+        for face, names in chunk.items():
+            if face in cards or face in missing:
+                card = cards.get(face)
+                for name in names:
+                    records[name] = {"name": name, "found": card is not None, "card": card}
+                    _check_record(records[name])
+        return records
+
+    def _download_collection(self, chunk: dict[str, list[str]]) -> dict[str, dict]:
+        names = [name for names in chunk.values() for name in names]
+        try:
+            records = self._collection_records(chunk)
+        except _DAMAGED as error:
+            asked = names[0] if len(names) == 1 else f"{len(names)} cards"
+            raise CardDataError(f"Scryfall request for {asked} failed: {_detail(error)}") from error
+        retrieved_at = datetime.now(timezone.utc).isoformat()
+        for name, record in records.items():
+            record["retrieved_at"] = retrieved_at
+            self._save(name, record)
+            self._on_disk[name] = record
+        unanswered = [name for name in names if name not in records]
+        if unanswered:
+            raise CardDataError(f"Scryfall did not answer for {', '.join(unanswered)}")
+        return records
 
     def retrieved_at(self, name: str) -> str | None:
         record = self._read(name)
