@@ -11,10 +11,10 @@ NOW = 1_800_000_000
 NOISE = ("B", "C", "E", "F")
 
 
-def entry(i, cards, wins, games, *, cut=None, player=None, record=True):
+def entry(i, cards, wins, games, *, cut=None, player=None, record=True, tid=None):
     losses = games - wins
     return FieldEntry(
-        f"t{i}",
+        f"t{i}" if tid is None else tid,
         f"p{i}" if player is None else player,
         frozenset(cards),
         wins if record else None,

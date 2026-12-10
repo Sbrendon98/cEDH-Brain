@@ -61,6 +61,7 @@ class FamilyResult:
     skipped: tuple[str, ...]
     wording: str = "associated with"
     rules: str = ""
+    details: tuple = ()  # typed rows of the caller's family (pairs, combos); empty for a plain guard
 
 
 def _check_se(se: float) -> None:
