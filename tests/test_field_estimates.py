@@ -2,7 +2,15 @@ import math
 
 import pytest
 
-from cedh_brain.field.estimates import Difference, Ratio, difference, normal_interval, ratio_estimate
+from cedh_brain.field.estimates import (
+    Difference,
+    Ratio,
+    combine_ratios,
+    difference,
+    normal_interval,
+    ratio_estimate,
+    ratio_from_cluster_sums,
+)
 
 
 def test_one_cluster_has_no_variance_and_so_no_estimate():
@@ -83,3 +91,26 @@ def test_normal_interval_is_estimate_plus_or_minus_z_standard_errors():
     assert (low, high) == (pytest.approx(0.06), pytest.approx(0.14))
     assert normal_interval(-0.3, 0.0) == (-0.3, -0.3)
     assert math.isclose(high - low, 0.08)
+
+
+def test_cluster_sums_give_the_same_ratio_as_the_items_they_come_from():
+    # the same three clusters as the summing test above, handed over already added up:
+    # a = (2+1, 4+1) = (3, 5), b = (0, 3), c = (3, 2); p = 6/10; V = 0.0972
+    ratio = ratio_from_cluster_sums({"a": (3, 5), "b": (0, 3), "c": (3, 2)})
+    assert ratio.value == pytest.approx(0.6)
+    assert ratio.variance == pytest.approx(0.0972)
+    assert (ratio.numerator, ratio.denominator, ratio.clusters) == (6, 10, 3)
+    assert ratio == ratio_estimate([("a", 2, 4), ("a", 1, 1), ("b", 0, 3), ("c", 3, 2)])
+
+
+def test_cluster_sums_without_exposure_or_with_one_cluster_have_no_estimate():
+    assert ratio_from_cluster_sums({}) == Ratio(None, None, 0, 0, 0)
+    assert ratio_from_cluster_sums({"a": (1, 2)}).value is None
+
+
+def test_combine_ratios_is_what_difference_does():
+    with_, without = ratio_estimate([("a", 1, 2), ("b", 0, 2)]), ratio_from_cluster_sums({"a": (3, 5), "b": (0, 3), "c": (3, 2)})
+    combined = combine_ratios(with_, without)
+    assert combined == difference([("a", 1, 2), ("b", 0, 2)], [("a", 2, 4), ("a", 1, 1), ("b", 0, 3), ("c", 3, 2)])
+    assert combined.delta == pytest.approx(-0.35)
+    assert combine_ratios(with_, Ratio(None, None, 0, 0, 0)).delta is None

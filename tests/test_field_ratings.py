@@ -1,0 +1,340 @@
+import dataclasses
+import random
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+from cedh_brain.field.estimates import difference
+from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, cluster_key
+from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, rate_deck, rules_text
+from cedh_brain.snapshot import Snapshot
+
+KINNAN = "Kinnan, Bonder Prodigy"
+SAMPLE = Path(__file__).parent / "fixtures" / "field" / "kinnan-sample.jsonl.gz"
+NOW = 1_800_000_000
+NOISE = ("B", "C", "E", "F")
+
+
+def entry(i, cards, wins, games, *, cut=None, player=None, record=True):
+    losses = games - wins
+    return FieldEntry(
+        f"t{i}",
+        f"p{i}" if player is None else player,
+        frozenset(cards),
+        wins if record else None,
+        0 if record else None,
+        losses if record else None,
+        cut,
+        NOW,
+        16,
+    )
+
+
+def field_of(entries):
+    return CommanderField((KINNAN,), tuple(entries), 180, (NOW - 86_400, NOW))
+
+
+def planted_entries(seed=7, n=400):
+    """400 decks of 5 games: A adds 10 points to the per-game win chance, D takes 8 off, B C E F are noise.
+
+    Every deck holds `Staple`; twelve random decks hold `Rare`; 35 more decks hold `Unlucky` (1 game each, 16 wins:
+    46% against about 33% elsewhere, a lucky +12 points on only 35 games).
+    """
+    rng = random.Random(seed)
+    entries = []
+    for i in range(n):
+        has = {"A": rng.random() < 0.5, "D": rng.random() < 0.4}
+        has.update({name: rng.random() < 0.5 for name in NOISE})
+        chance = 0.30 + 0.10 * has["A"] - 0.08 * has["D"]
+        wins = sum(rng.random() < chance for _ in range(5))
+        cards = {name for name, held in has.items() if held} | {"Staple"}
+        entries.append(entry(i, cards, wins, 5, cut=wins >= 3))
+    for i in rng.sample(range(n), 12):
+        entries[i] = dataclasses.replace(entries[i], cards=entries[i].cards | {"Rare"})
+    for j in range(35):
+        entries.append(entry(n + j, {"Unlucky", "Staple"}, 1 if j < 16 else 0, 1, cut=False))
+    return entries
+
+
+@pytest.fixture(scope="module")
+def planted():
+    return card_stats(field_of(planted_entries()))
+
+
+def test_a_planted_gain_is_strong_and_noise_is_average(planted):
+    a = planted["A"]
+    assert a.rating == "Strong"
+    assert a.win_delta.raw == pytest.approx(0.10, abs=0.04)  # planted +10 points
+    assert a.win_delta.low > 0 and a.win_delta.shrunk >= 0.01
+    assert a.win_delta.shrunk < a.win_delta.raw  # shrunk toward the average
+    for name in ("B", "C"):
+        assert planted[name].rating == "Average", name
+        assert abs(planted[name].win_delta.raw) < 0.05
+
+
+def test_over_ten_seeds_planted_effects_are_found_and_noise_and_luck_rarely_called():
+    found_loss = wrongly_called = lucky_strong = 0
+    for seed in range(10):
+        stats = card_stats(field_of(planted_entries(seed=seed)))
+        assert stats["A"].rating == "Strong", seed  # +10 points on about 200 decks: found every time
+        found_loss += stats["D"].rating == "Sub-optimal"
+        wrongly_called += sum(stats[name].rating in ("Strong", "Sub-optimal") for name in NOISE)
+        lucky_strong += stats["Unlucky"].rating == "Strong"
+    assert found_loss >= 8  # -8 points on 40% of decks: found in 9 of 10 seeds here (seed 4 drew only -2.6 points)
+    assert wrongly_called <= 2  # 40 noise cards: one call (seed 7), a 2-sigma result even after shrinkage
+    assert lucky_strong == 0  # 35 games at +12 points never pass
+
+
+def test_a_planted_loss_is_sub_optimal(planted):
+    d = planted["D"]
+    assert d.rating == "Sub-optimal"
+    assert d.win_delta.raw == pytest.approx(-0.08, abs=0.04)
+    assert d.win_delta.high < 0 and d.win_delta.shrunk <= -0.01
+
+
+def test_a_planted_gain_shows_in_the_top_cut_difference_too(planted):
+    assert planted["A"].cut_delta is not None and planted["A"].cut_delta.raw > 0
+    assert planted["D"].cut_delta.raw < 0
+
+
+def test_a_lucky_small_sample_is_pulled_to_the_mean_and_is_not_strong(planted):
+    u = planted["Unlucky"]
+    assert u.decks_with == 35
+    assert 0.09 < u.win_delta.raw < 0.15  # raw about +12 points
+    assert u.win_delta.se > 0.07  # 35 games: a large standard error
+    assert u.win_delta.shrunk < u.win_delta.raw / 2  # much closer to the mean than its raw value
+    assert u.rating != "Strong"
+    assert u.win_delta.low < 0
+
+
+def test_a_card_below_the_minimum_is_not_enough_data_with_its_reason(planted):
+    rare = planted["Rare"]
+    assert rare.decks_with == 12
+    assert rare.win_delta is None and rare.cut_delta is None
+    assert rare.rating == "Not enough data"
+    assert rare.reasons == ("fewer than 30 decks with the card",)
+    assert rare.play_rate == pytest.approx(12 / 435)
+    # games: 400 decks x 5 + 35 decks x 1 = 2035 in all; 12 decks x 5 = 60 of them hold Rare
+    assert (rare.games_with, rare.games_without) == (60, 1975)
+
+
+def test_a_card_in_every_deck_has_nothing_to_compare_with(planted):
+    staple = planted["Staple"]
+    assert (staple.decks_with, staple.decks_without, staple.play_rate) == (435, 0, 1.0)
+    assert staple.rating == "Not enough data"
+    assert staple.reasons == ("fewer than 30 decks without the card",)
+    assert staple.win_delta is None
+
+
+def test_every_stat_is_labelled_and_comes_in_name_order(planted):
+    assert list(planted) == sorted(planted)
+    assert {stat.basis for stat in planted.values()} == {"estimate"}
+    assert all(isinstance(stat, CardStat) and 0 < stat.play_rate <= 1 for stat in planted.values())
+
+
+def test_a_rated_card_states_the_numbers_that_decided_it(planted):
+    (reason, *rest) = planted["A"].reasons
+    assert re.fullmatch(
+        r"shrunk win-rate difference \+\d+\.\d points \(likely range \+\d+\.\d to \+\d+\.\d\), \d+ decks with the card",
+        reason,
+    )
+    assert str(planted["A"].decks_with) in reason
+    assert not rest
+
+
+def test_the_rules_are_printed_with_their_thresholds():
+    text = rules_text(RatingRules())
+    for expected in ("+1.0 points", "-1.0 points", "30 decks with", "30 without", "5 players"):
+        assert expected in text
+
+
+def test_stats_are_deterministic():
+    entries = planted_entries()
+    assert card_stats(field_of(entries)) == card_stats(field_of(entries))
+
+
+def test_rate_deck_returns_the_decks_cards_best_first_and_unrated_last(planted):
+    field = field_of(planted_entries())
+    deck = ["D", "Rare", "A", "Not In Any Deck", "B", "Forest", "F", "E", "C"]
+    rated = rate_deck(field, deck)
+    names = [stat.name for stat in rated]
+    assert sorted(names) == sorted(["D", "Rare", "A", "Not In Any Deck", "B", "F", "E", "C"])  # the deck's cards, no basic
+    shrunk = [stat.win_delta.shrunk for stat in rated[:6]]
+    assert shrunk == sorted(shrunk, reverse=True)
+    assert names[:6] != sorted(names[:6])  # best first, not by name (E beats B in this field)
+    assert names[:2] == ["A", "E"] and names[5] == "D"
+    assert names[6:] == ["Not In Any Deck", "Rare"]  # no win_delta: last, by name
+    missing = rated[6]
+    assert (missing.decks_with, missing.rating, missing.win_delta) == (0, "Not enough data", None)
+    assert missing.reasons == ("fewer than 30 decks with the card",)
+    assert planted["A"] == rated[0]  # the same numbers as the field-wide statistics
+
+
+def test_a_requested_name_is_reduced_to_its_front_face_and_basics_get_no_stat():
+    field = field_of(planted_entries())
+    stats = card_stats(field, ["A // The Other Side", "Forest", "Snow-Covered Island", KINNAN])
+    assert list(stats) == ["A"]
+    assert BASIC_LANDS.isdisjoint(card_stats(field))
+
+
+def test_a_player_with_many_winning_decks_widens_the_uncertainty():
+    def build(star_cluster):
+        rng = random.Random(3)
+        entries = []
+        for i in range(120):  # filler decks with noise cards
+            cards = {name for name in ("N1", "N2", "N3") if rng.random() < 0.5}
+            entries.append(entry(i, cards, sum(rng.random() < 0.3 for _ in range(5)), 5))
+        for j in range(30):  # 30 decks with X; the first 10 go 5-0 (all above the group's rate), the rest 4-1
+            player = "star" if star_cluster and j < 10 else f"x{j}"
+            entries.append(entry(1000 + j, {"X"}, 5 if j < 10 else 4, 5, player=player))
+        return card_stats(field_of(entries))["X"]
+
+    distinct, clustered = build(False), build(True)
+    assert distinct.win_delta.raw == pytest.approx(clustered.win_delta.raw)  # same data, only the ids differ
+    assert clustered.win_delta.se > distinct.win_delta.se
+    assert clustered.win_delta.high - clustered.win_delta.low > distinct.win_delta.high - distinct.win_delta.low
+
+
+def test_a_card_in_too_few_players_decks_is_not_enough_data():
+    # 40 decks with X from only 3 players: 30 decks with is met, 5 players is not
+    entries = [entry(i, {"X"}, i % 4, 5, player=f"x{i % 3}") for i in range(40)]
+    entries += [entry(100 + i, set(), 1 + i % 3, 5) for i in range(60)]
+    x = card_stats(field_of(entries))["X"]
+    assert x.rating == "Not enough data" and x.win_delta is None
+    assert x.reasons[0] == "fewer than 5 players with the card"
+    assert x.decks_with == 40 and x.win_rate_with is not None  # the rate itself is still shown
+
+
+def test_a_card_in_too_few_players_without_it_is_not_enough_data():
+    entries = [entry(i, {"X"}, i % 4, 5) for i in range(40)]
+    entries += [entry(100 + i, set(), 1 + i % 3, 5, player=f"y{i % 4}") for i in range(60)]
+    assert card_stats(field_of(entries))["X"].reasons[0] == "fewer than 5 players without the card"
+
+
+def test_no_measurable_spread_is_not_enough_data_not_a_crash():
+    # every deck with X went 5-0, every deck without it 0-5: both groups have zero variance, se = 0
+    entries = [entry(i, {"X"}, 5, 5) for i in range(30)] + [entry(100 + i, set(), 0, 5) for i in range(30)]
+    x = card_stats(field_of(entries))["X"]
+    assert x.rating == "Not enough data" and x.win_delta is None
+    assert x.reasons[0] == "no measurable spread (every deck with it, or every deck without it, has the same rate)"
+    assert x.win_rate_with == 1.0 and x.win_rate_without == 0.0
+
+
+def three_twin_cards(n_cards):
+    """Cards T0.. always sit in the same 30 decks: with 3-5 wins in five games, without 0-2: +60 points each."""
+    cards = {f"T{k}" for k in range(n_cards)}
+    entries = [entry(i, cards, 3 + 2 * (i % 2), 5) for i in range(30)]
+    entries += [entry(100 + i, set(), 2 * (i % 2), 5) for i in range(30)]
+    return field_of(entries)
+
+
+def test_when_no_card_differs_from_the_others_a_big_common_gap_is_not_called_strong():
+    # three identical cards: no spread between cards, so tau2 = 0 and every card is shrunk to the common +60 points
+    # with a zero-width interval; the rule must not call all three Strong on that
+    stats = card_stats(three_twin_cards(3))
+    for stat in stats.values():
+        assert stat.win_delta.raw == pytest.approx(0.6)
+        assert stat.win_delta.factor == 0.0 and stat.win_delta.reason is not None
+        assert stat.rating == "Average"
+        assert "no spread beyond sampling noise" in stat.reasons[0]
+
+
+def test_with_fewer_than_three_comparable_cards_the_spread_cannot_be_estimated():
+    stats = card_stats(three_twin_cards(2))
+    for stat in stats.values():
+        assert stat.rating == "Not enough data"
+        assert stat.win_delta is not None  # the numbers are kept
+        assert "fewer than 3" in stat.reasons[0]
+
+
+def random_field(seed=11, n=80):
+    rng = random.Random(seed)
+    pool = [f"K{k}" for k in range(8)]
+    entries = []
+    for i in range(n):
+        player = f"q{rng.randrange(12)}" if i % 10 else ""  # eight entries with no id
+        cards = {name for name in pool if rng.random() < 0.4}
+        games = rng.choice([0, 3, 5])
+        wins = rng.randint(0, games)
+        cut = rng.choice([None, True, False])
+        record = i % 9 != 0  # some with an unknown record
+        entries.append(entry(i, cards, wins, games, cut=cut, player=player, record=record))
+    return field_of(entries)
+
+
+def straightforward(field, card):
+    """The plain way: explicit item lists for each group, then `difference`."""
+    win_with, win_without, cut_with, cut_without = [], [], [], []
+    games_with = games_without = 0
+    for index, e in enumerate(field.entries):
+        key = cluster_key(index, e)
+        known = None not in (e.wins, e.draws, e.losses)
+        games = e.wins + e.draws + e.losses if known else 0
+        has = card in e.cards
+        if known and games > 0:
+            (win_with if has else win_without).append((key, e.wins, games))
+            if has:
+                games_with += games
+            else:
+                games_without += games
+        if e.cut is not None:
+            (cut_with if has else cut_without).append((key, 1 if e.cut else 0, 1))
+    return difference(win_with, win_without), difference(cut_with, cut_without), games_with, games_without
+
+
+def test_the_fast_path_equals_the_plain_computation_for_every_card():
+    field = random_field()
+    rules = RatingRules(min_decks_with=3, min_decks_without=3, min_players=2)
+    stats = card_stats(field, rules=rules)
+    assert len(stats) == 8
+    checked = 0
+    for name, stat in stats.items():
+        win, cut, games_with, games_without = straightforward(field, name)
+        assert (stat.games_with, stat.games_without) == (games_with, games_without)
+        assert stat.decks_with == sum(name in e.cards for e in field.entries)
+        assert stat.decks_without == len(field) - stat.decks_with
+        assert stat.win_rate_with == pytest.approx(win.with_.value)
+        assert stat.win_rate_without == pytest.approx(win.without.value)
+        assert stat.cut_with == pytest.approx(cut.with_.value)
+        assert stat.cut_without == pytest.approx(cut.without.value)
+        if stat.win_delta is not None:
+            assert stat.win_delta.raw == pytest.approx(win.delta)
+            assert stat.win_delta.se == pytest.approx(win.se)
+            checked += 1
+        if stat.cut_delta is not None:
+            assert stat.cut_delta.raw == pytest.approx(cut.delta)
+            assert stat.cut_delta.se == pytest.approx(cut.se)
+            checked += 1
+    assert checked >= 12  # the comparison really ran on most cards
+
+
+def test_entries_with_unknown_games_still_count_as_decks_but_add_no_games():
+    entries = [entry(i, {"X"}, 2, 5) for i in range(30)] + [entry(100 + i, set(), 2, 5) for i in range(30)]
+    entries += [entry(200 + i, {"X"}, 0, 0, record=False) for i in range(3)]
+    x = card_stats(field_of(entries))["X"]
+    assert x.decks_with == 33 and x.games_with == 150 and x.games_without == 150
+
+
+def test_an_empty_field_gives_no_stats_and_requested_cards_have_none():
+    empty = field_of([])
+    assert card_stats(empty) == {}
+    stats = card_stats(empty, ["A"])
+    assert stats["A"].decks_with == 0 and stats["A"].play_rate == 0.0 and stats["A"].rating == "Not enough data"
+
+
+@pytest.fixture(scope="module")
+def sample_field():
+    return build_field(Snapshot(SAMPLE), KINNAN)
+
+
+def test_sample_runs_fast_with_plausible_numbers(sample_field):
+    started = time.perf_counter()
+    stats = card_stats(sample_field)
+    assert time.perf_counter() - started < 2.0
+    assert stats["Sol Ring"].play_rate > 0.8
+    assert all(0 < stat.play_rate <= 1 for stat in stats.values())
+    assert BASIC_LANDS.isdisjoint(stats)
+    assert KINNAN not in stats
+    assert any(stat.win_delta is not None for stat in stats.values())  # 289 decks do rate some cards

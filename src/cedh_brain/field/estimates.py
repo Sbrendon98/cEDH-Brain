@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Iterable, Mapping
 
 Item = tuple[str, float, float]
 
@@ -41,25 +41,32 @@ def _totals_by_cluster(items: Iterable[Item]) -> dict[str, tuple[float, float]]:
     return totals
 
 
-def ratio_estimate(items: Iterable[Item]) -> Ratio:
-    """Items are ``(cluster, y, x)``; value and variance are None without exposure or with under two clusters."""
-    totals = _totals_by_cluster(items)
-    numerator = sum(y for y, _ in totals.values())
-    denominator = sum(x for _, x in totals.values())
-    clusters = len(totals)
+def ratio_from_cluster_sums(sums: Mapping[str, tuple[float, float]]) -> Ratio:
+    """The one implementation of the clustered ratio: ``sums`` maps a cluster to its ``(sum y, sum x)``."""
+    numerator = sum(y for y, _ in sums.values())
+    denominator = sum(x for _, x in sums.values())
+    clusters = len(sums)
     if denominator == 0 or clusters < 2:
         return Ratio(None, None, numerator, denominator, clusters)
     value = numerator / denominator
-    squares = sum((y - value * x) ** 2 for y, x in totals.values())
+    squares = sum((y - value * x) ** 2 for y, x in sums.values())
     variance = clusters / (clusters - 1) * squares / denominator**2
     return Ratio(value, variance, numerator, denominator, clusters)
 
 
-def difference(with_items: Iterable[Item], without_items: Iterable[Item]) -> Difference:
-    with_, without = ratio_estimate(with_items), ratio_estimate(without_items)
+def ratio_estimate(items: Iterable[Item]) -> Ratio:
+    """Items are ``(cluster, y, x)``; value and variance are None without exposure or with under two clusters."""
+    return ratio_from_cluster_sums(_totals_by_cluster(items))
+
+
+def combine_ratios(with_: Ratio, without: Ratio) -> Difference:
     if with_.value is None or without.value is None:
         return Difference(None, None, with_, without)
     return Difference(with_.value - without.value, math.sqrt(with_.variance + without.variance), with_, without)
+
+
+def difference(with_items: Iterable[Item], without_items: Iterable[Item]) -> Difference:
+    return combine_ratios(ratio_estimate(with_items), ratio_estimate(without_items))
 
 
 def normal_interval(estimate: float, se: float, z: float = 1.96) -> tuple[float, float]:

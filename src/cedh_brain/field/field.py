@@ -6,8 +6,9 @@ Definitions:
 - a deck's cards are the front-face names of its main-deck cards, basic lands and the commander removed; quantity is
   ignored, so a card played twice is one name (singleton format makes this the same thing, apart from
   relentless-style cards, which is accepted);
-- an entry's ``cut`` is True or False only in a tournament with ``top_cut > 0 and cut_known``; otherwise it is None,
-  because an unknown cut is not a miss.
+- an entry's ``cut`` is True or False only in a tournament with ``top_cut > 0 and cut_known`` and only when the entry
+  has a player id; otherwise it is None, because an unknown cut is not a miss;
+- the cluster of an entry is its player id; an entry with no id is its own cluster (``cluster_key``).
 
 Limit: partner pairs are not handled as a pair. An entry whose commanders are two names is counted in the field of
 each name, as ``commander_entries`` does, and the field's ``commanders`` records only the one name asked for.
@@ -49,6 +50,11 @@ class CommanderField:
         return len(self.entries)
 
 
+def cluster_key(index: int, entry: FieldEntry) -> str:
+    """The cluster of an entry: its player id, or, with no id, a key of its own (``index`` is its place in the field)."""
+    return entry.player_id or f"~{entry.tid}~{index}"
+
+
 def normalise_cards(cards: Iterable[str], commander: str | None = None) -> frozenset[str]:
     """Front-face names without basic lands and without the commander's own name."""
     names = {front_face(name) for name in cards}
@@ -59,7 +65,8 @@ def normalise_cards(cards: Iterable[str], commander: str | None = None) -> froze
 
 
 def _cut(tournament: Tournament, standing: Standing) -> bool | None:
-    if not (tournament.top_cut and tournament.cut_known):
+    """None without a known cut, and for an entry with no player id: it cannot be matched, so it is unknown."""
+    if not (tournament.top_cut and tournament.cut_known and standing.player_id):
         return None
     return standing.player_id in tournament.cut_player_ids
 

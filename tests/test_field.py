@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, normalise_cards
+from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, cluster_key, normalise_cards
 from cedh_brain.snapshot import DECK_SIZE, Snapshot, Standing, Tournament, front_face
 
 KINNAN = "Kinnan, Bonder Prodigy"
@@ -99,6 +99,28 @@ def test_unknown_cut_gives_no_cut_outcome_even_for_a_player_listed_in_it():
     by_key = {(entry.tid, entry.player_id): entry.cut for entry in field.entries}
     assert by_key[("t3", "g")] is None  # g is in cut_player_ids, but the tournament's cut is not known
     assert by_key[("t3", "a")] is None
+
+
+def test_an_empty_player_id_in_a_known_cut_is_unknown_not_a_miss():
+    t = tournament(
+        "t1",
+        [standing("", cards=deck("Sol Ring")), standing("a", cards=deck("Sol Ring"))],
+        top_cut=2,
+        cut={"a"},
+    )
+    by_player = {entry.player_id: entry.cut for entry in build_field(snapshot(t), KINNAN).entries}
+    assert by_player == {"": None, "a": True}
+
+
+def test_entries_with_empty_ids_are_their_own_clusters_and_equal_ids_share_one():
+    def entry(player):
+        return FieldEntry("t1", player, frozenset(), None, None, None, None, None, 4)
+
+    assert cluster_key(0, entry("")) != cluster_key(1, entry(""))  # two empty ids in one tournament
+    assert cluster_key(0, entry("p")) == cluster_key(7, entry("p")) == "p"
+    assert cluster_key(3, entry("")) == cluster_key(3, entry(""))  # the same entry always gets the same key
+    assert cluster_key(3, entry("")) != cluster_key(3, FieldEntry("t2", "", frozenset(), None, None, None, None, None, 4))
+    assert cluster_key(0, entry("")) != "p"
 
 
 def test_the_record_start_time_and_tournament_size_are_carried():
