@@ -19,7 +19,7 @@ def test_the_slices_count_back_from_the_newest_entry_oldest_first_and_an_empty_s
     assert [s.older_edge for s in trend.slices] == [NOW - 90 * DAY, NOW - 60 * DAY, NOW - 30 * DAY]
     assert [s.newer_edge for s in trend.slices] == [NOW - 60 * DAY, NOW - 30 * DAY, NOW]
     assert [s.decks for s in trend.slices] == [1, 0, 1]
-    assert trend.slices[1].matching == 0 and trend.slices[1].inclusion is None
+    assert trend.slices[1].matching == 0 and trend.slices[1].inclusion.value is None
     assert trend.newest == NOW
 
 
@@ -57,16 +57,16 @@ def test_win_rates_of_matching_and_rest_are_pooled_per_slice_and_none_without_ga
     )
     (only,) = package_trend(field, include=["A"]).slices
     assert (only.games_with, only.games_rest, only.games) == (5, 4, 9)
-    assert only.win_with == pytest.approx(0.6)
-    assert only.win_rest == pytest.approx(0.25)
-    assert only.inclusion == pytest.approx(1 / 3)
+    assert only.win_with.value == pytest.approx(0.6)
+    assert only.win_rest.value == pytest.approx(0.25)
+    assert only.inclusion.value == pytest.approx(1 / 3)
 
 
 def test_a_side_with_no_games_has_no_win_rate():
     field = field_of([dated(entry(0, {"A"}, 3, 5, player="p0"), 1), dated(entry(1, set(), 0, 0, player="p1", record=False), 2)])
     (only,) = package_trend(field, include=["A"]).slices
-    assert only.win_rest is None and only.games_rest == 0
-    assert only.win_with == pytest.approx(0.6)
+    assert only.win_rest.value is None and only.games_rest == 0
+    assert only.win_with.value == pytest.approx(0.6)
 
 
 def test_no_dated_entries_gives_no_slices():
@@ -78,3 +78,12 @@ def test_no_dated_entries_gives_no_slices():
 def test_a_card_that_is_a_commander_is_refused_as_a_package_card():
     with pytest.raises(ValueError, match="commander"):
         package_trend(field_of([dated(entry(0, {"A"}, 1, 5), 0)]), include=["Kinnan, Bonder Prodigy"])
+
+
+def test_each_rate_carries_its_counts_and_its_own_counted_basis():
+    field = field_of([dated(entry(0, {"A"}, 3, 5, player="p0"), 1), dated(entry(1, set(), 1, 4, player="p1"), 2)])
+    (only,) = package_trend(field, include=["A"]).slices
+    assert (only.inclusion.value, only.inclusion.numerator, only.inclusion.denominator) == (0.5, 1, 2)
+    assert (only.win_with.value, only.win_with.numerator, only.win_with.denominator) == (0.6, 3, 5)
+    assert (only.win_rest.value, only.win_rest.numerator, only.win_rest.denominator) == (0.25, 1, 4)
+    assert {only.inclusion.basis, only.win_with.basis, only.win_rest.basis} == {"counted"}

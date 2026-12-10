@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
+from cedh_brain.field.estimates import proportion
 from cedh_brain.field.field import CommanderField, FieldEntry
 from cedh_brain.field.package import Roles, package_roles
 from cedh_brain.field.ratings import win_item
@@ -29,6 +30,21 @@ SLICE_RULE = (
     "its older edge; the newest slice also includes the newest date."
 )
 BASIS = "counted for the counts; the win rates and inclusion are plain ratios of those counts, with no interval"
+COUNTED = "counted"
+
+
+@dataclass(frozen=True)
+class Rate:
+    """A plain ratio of two counts: its value (None without a denominator), the counts it stands on, and its basis."""
+
+    value: float | None
+    numerator: int
+    denominator: int
+    basis: str = COUNTED
+
+    @classmethod
+    def of(cls, numerator: int, denominator: int) -> Rate:
+        return cls(proportion(numerator, denominator), numerator, denominator)
 
 
 @dataclass(frozen=True)
@@ -37,11 +53,11 @@ class TrendSlice:
     newer_edge: int  # unix seconds, exclusive, except the newest slice, which ends at the newest date
     decks: int
     matching: int
-    inclusion: float | None  # matching / decks; None for an empty slice
+    inclusion: Rate  # matching / decks; an empty slice has no value
     games_with: int
     games_rest: int
-    win_with: float | None  # matching decks' wins / games; None without games
-    win_rest: float | None
+    win_with: Rate  # matching decks' wins / games
+    win_rest: Rate  # the rest's wins / games
 
     @property
     def games(self) -> int:
@@ -70,10 +86,6 @@ def _record(entries: Iterable[FieldEntry]) -> tuple[int, int]:
     return sum(wins for wins, _ in items), sum(games for _, games in items)
 
 
-def _rate(numerator: int, denominator: int) -> float | None:
-    return numerator / denominator if denominator else None
-
-
 def _slice(index: int, newest: int, entries: list[FieldEntry], roles: Roles) -> TrendSlice:
     matching, rest = [], []
     for entry in entries:
@@ -86,11 +98,11 @@ def _slice(index: int, newest: int, entries: list[FieldEntry], roles: Roles) -> 
         newer_edge=newest - index * WIDTH,
         decks=decks,
         matching=len(matching),
-        inclusion=len(matching) / decks if decks else None,
+        inclusion=Rate.of(len(matching), decks),
         games_with=games_with,
         games_rest=games_rest,
-        win_with=_rate(wins_with, games_with),
-        win_rest=_rate(wins_rest, games_rest),
+        win_with=Rate.of(wins_with, games_with),
+        win_rest=Rate.of(wins_rest, games_rest),
     )
 
 

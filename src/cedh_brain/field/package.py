@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from cedh_brain.commanders import commander_names
-from cedh_brain.field.estimates import normal_interval
+from cedh_brain.field.estimates import normal_interval, proportion
 from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry
 from cedh_brain.field.ratings import Sums, cluster_sums, compare_sums
 from cedh_brain.field.summary import (
@@ -176,7 +176,7 @@ def _result(field, items: EntryItems, positions, roles: Roles, matching, never_s
         any_=roles.any_,
         field_decks=size,
         decks=decks,
-        share=decks / size if size else None,
+        share=proportion(decks, size),
         players=len({items.keys[i] for i in positions}),
         games=sum(x for _, x in win_taken.values()),
         win=_comparison(win_totals, win_taken, lone_value=True),

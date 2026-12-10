@@ -71,3 +71,8 @@ def difference(with_items: Iterable[Item], without_items: Iterable[Item]) -> Dif
 
 def normal_interval(estimate: float, se: float, z: float = 1.96) -> tuple[float, float]:
     return estimate - z * se, estimate + z * se
+
+
+def proportion(numerator: float, denominator: float) -> float | None:
+    """A plain ratio of two counts (a count, not an estimate, so no interval); None without a denominator."""
+    return numerator / denominator if denominator else None
