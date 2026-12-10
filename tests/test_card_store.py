@@ -1,10 +1,11 @@
+import email.message
 import json
 import urllib.error
 from pathlib import Path
 
 import pytest
 
-from cedh_brain.cards.store import CardData, CardDataError, CardStore, _cache_path
+from cedh_brain.cards.store import MIN_SECONDS_BETWEEN_REQUESTS, CardData, CardDataError, CardStore, _cache_path
 from tests.helpers import card
 
 
@@ -92,6 +93,126 @@ def test_a_refused_request_is_a_card_data_error_that_keeps_its_cause(cache_dir):
         CardStore(cache_dir, fetch).get("Sol Ring")
     assert isinstance(raised.value.__cause__, urllib.error.HTTPError)
     assert not cache_dir.exists()
+
+
+class FakeTime:
+    """A clock and a wait that moves it, so no test sleeps for real."""
+
+    def __init__(self):
+        self.now = 1000.0
+        self.waits = []
+
+    def clock(self):
+        return self.now
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.now += seconds
+
+
+def rate_limited(url, retry_after=None):
+    headers = email.message.Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return urllib.error.HTTPError(url, 429, "Too Many Requests", headers, None)
+
+
+class Answers:
+    """A fetcher that gives each request the next scripted answer: bytes, or an exception to raise."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.calls = []
+
+    def __call__(self, url, headers, body=None):
+        self.calls.append(url)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def sol_ring_bytes():
+    return json.dumps(scryfall_card()).encode()
+
+
+def store_with(cache_dir, fetch, time_):
+    return CardStore(cache_dir, fetch, wait=time_.wait, clock=time_.clock)
+
+
+def test_a_first_rate_limit_waits_for_retry_after_and_retries_once(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u", "51"), sol_ring_bytes())
+    card = store_with(cache_dir, fetch, time_).get("Sol Ring")
+    assert card.name == "Sol Ring"
+    assert time_.waits == [51.0]
+    assert len(fetch.calls) == 2
+
+
+def test_a_rate_limit_without_retry_after_waits_sixty_seconds(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u"), sol_ring_bytes())
+    store_with(cache_dir, fetch, time_).get("Sol Ring")
+    assert time_.waits == [60.0]
+
+
+def test_a_rate_limit_asking_for_a_very_long_wait_is_capped_at_five_minutes(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u", "100000"), sol_ring_bytes())
+    store_with(cache_dir, fetch, time_).get("Sol Ring")
+    assert time_.waits == [300.0]
+
+
+def test_two_rate_limits_in_a_row_stop_with_the_seconds_to_wait_after_one_wait(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u", "51"), rate_limited("u", "77"), sol_ring_bytes())
+    with pytest.raises(CardDataError, match="Scryfall is rate-limiting requests; try again after 77 seconds") as raised:
+        store_with(cache_dir, fetch, time_).get("Sol Ring")
+    assert time_.waits == [51.0]
+    assert len(fetch.calls) == 2
+    assert isinstance(raised.value.__cause__, urllib.error.HTTPError)
+    assert raised.value.__cause__.code == 429
+    assert not cache_dir.exists()
+
+
+def test_a_rate_limit_keeps_the_cards_already_cached(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(sol_ring_bytes(), rate_limited("u", "51"), rate_limited("u", "51"))
+    store = store_with(cache_dir, fetch, time_)
+    store.get("Sol Ring")
+    with pytest.raises(CardDataError, match="rate-limiting"):
+        store.get("Mana Crypt")
+    assert CardStore(cache_dir, SavedResponses([])).get("Sol Ring").name == "Sol Ring"
+
+
+def test_a_rate_limit_is_not_a_missing_card(cache_dir):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u"), urllib.error.HTTPError("u", 404, "not found", None, None))
+    assert store_with(cache_dir, fetch, time_).get("Nope") is None
+    assert time_.waits == [60.0]
+
+
+def test_requests_are_at_least_a_quarter_of_a_second_apart(cache_dir):
+    assert MIN_SECONDS_BETWEEN_REQUESTS >= 0.25
+    time_ = FakeTime()
+    stamps = []
+
+    def fetch(url, headers, body=None):
+        stamps.append(time_.now)
+        return sol_ring_bytes()
+
+    store = store_with(cache_dir, fetch, time_)
+    store.get("Sol Ring")
+    store.get("Mana Crypt")
+    store.get("Arcane Signet")
+    assert stamps[1] - stamps[0] >= 0.25
+    assert stamps[2] - stamps[1] >= 0.25
+
+
+def test_the_first_request_does_not_wait(cache_dir):
+    time_ = FakeTime()
+    store_with(cache_dir, Answers(sol_ring_bytes()), time_).get("Sol Ring")
+    assert time_.waits == []
 
 
 def offline(url, headers, body=None):

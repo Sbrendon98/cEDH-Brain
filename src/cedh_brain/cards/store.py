@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping
 
-from cedh_brain.fetch import USER_AGENT, fetch as default_fetch
+from cedh_brain.fetch import USER_AGENT, fetch as default_fetch, retry_delay
 
 SCRYFALD_NAMED = "https://api.scryfall.com/cards/named?exact="
-MIN_SECONDS_BETWEEN_REQUESTS = 0.1
+MIN_SECONDS_BETWEEN_REQUESTS = 0.25
+RATE_LIMIT_FALLBACK_SECONDS = 60.0
 
 Fetcher = Callable[[str, dict[str, str], bytes | None], bytes]
 
@@ -122,10 +123,18 @@ def _check_record(record) -> None:
 
 
 class CardStore:
-    def __init__(self, cache_dir: Path, fetch: Fetcher = default_fetch) -> None:
+    def __init__(
+        self,
+        cache_dir: Path,
+        fetch: Fetcher = default_fetch,
+        wait: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self.cache_dir = cache_dir
         self.fetch = fetch
-        self._last_request = 0.0
+        self.wait = wait
+        self.clock = clock
+        self._last_request: float | None = None
         self._on_disk: dict[str, dict] = {}
 
     def _read(self, name: str) -> dict | None:
@@ -143,15 +152,41 @@ class CardStore:
         self._on_disk[name] = record
         return record
 
+    def _paced_fetch(self, url: str, headers: dict[str, str]) -> bytes:
+        """One request, no sooner than MIN_SECONDS_BETWEEN_REQUESTS after the previous one."""
+        if self._last_request is not None:
+            remaining = MIN_SECONDS_BETWEEN_REQUESTS - (self.clock() - self._last_request)
+            if remaining > 0:
+                self.wait(remaining)
+        self._last_request = self.clock()
+        return self.fetch(url, headers)
+
+    @staticmethod
+    def _rate_limit_seconds(error: urllib.error.HTTPError) -> float:
+        """What Scryfall asked for in Retry-After, 60 s when it said nothing usable, at most five minutes."""
+        return retry_delay(error.headers, RATE_LIMIT_FALLBACK_SECONDS, floor=0)
+
+    def _fetch(self, url: str, headers: dict[str, str]) -> bytes:
+        """Honour Scryfall's Retry-After once; a second rate limit stops with the time to wait."""
+        try:
+            return self._paced_fetch(url, headers)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+            self.wait(self._rate_limit_seconds(error))
+        try:
+            return self._paced_fetch(url, headers)
+        except urllib.error.HTTPError as error:
+            if error.code != 429:
+                raise
+            seconds = self._rate_limit_seconds(error)
+            raise CardDataError(f"Scryfall is rate-limiting requests; try again after {seconds:g} seconds") from error
+
     def _request(self, name: str) -> dict:
         url = SCRYFALD_NAMED + urllib.parse.quote(name)
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-        wait = MIN_SECONDS_BETWEEN_REQUESTS - (time.monotonic() - self._last_request)
-        if wait > 0:
-            time.sleep(wait)
-        self._last_request = time.monotonic()
         try:
-            record = {"name": name, "found": True, "card": json.loads(self.fetch(url, headers))}
+            record = {"name": name, "found": True, "card": json.loads(self._fetch(url, headers))}
             _check_record(record)
         except urllib.error.HTTPError as error:
             if error.code != 404:

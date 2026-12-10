@@ -5,7 +5,7 @@ import urllib.error
 
 import pytest
 
-from cedh_brain.cards.store import CardDataError, _cache_path
+from cedh_brain.cards.store import CardDataError, CardStore, _cache_path
 from scripts import deck_report as script
 from tests.test_deck_report import COMBOS, SISAY_PAGE, SISAY_URL, TEXT, FakeStore, small_store
 
@@ -231,3 +231,20 @@ def test_a_trailing_newline_makes_the_argument_pasted_text(small, capsys):
 
 def test_a_whitespace_argument_with_a_newline_has_no_cards(small, capsys):
     fails(capsys, ["  \n"], "no cards found in the deck list")
+
+
+def test_two_rate_limits_print_how_long_to_wait_and_exit_one(tmp_path, monkeypatch, capsys):
+    waits = []
+    now = [0.0]
+
+    def wait(seconds):
+        waits.append(seconds)
+        now[0] += seconds
+
+    def limited(url, headers, body=None):
+        raise urllib.error.HTTPError(url, 429, "Too Many Requests", {"Retry-After": "51"}, None)
+
+    monkeypatch.setattr(script, "FETCH", limited)
+    monkeypatch.setattr(script, "make_store", lambda: CardStore(tmp_path / "cards", limited, wait=wait, clock=lambda: now[0]))
+    fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: Scryfall is rate-limiting requests; try again after 51 seconds")
+    assert waits == [51.0]
