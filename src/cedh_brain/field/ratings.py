@@ -85,7 +85,9 @@ class _Measure:
 
 
 def _points(value: float) -> str:
-    return f"{value * 100:+.1f}"
+    """Percentage points to two decimals, cut toward zero: a shown +1.00 always met a 1-point threshold."""
+    cut = math.floor(abs(value) * 10_000 + 1e-9) / 100
+    return f"{math.copysign(cut, value):+.2f}"
 
 
 def rules_text(rules: RatingRules) -> str:
@@ -214,7 +216,16 @@ def _line(delta: Shrunk, decks_with: int) -> str:
     )
 
 
-def _classify(delta: Shrunk, decks_with: int, rules: RatingRules) -> tuple[str, str]:
+def _average_cause(delta: Shrunk, rules: RatingRules) -> str:
+    if delta.shrunk >= rules.strong_delta or delta.shrunk <= rules.suboptimal_delta:
+        return "likely range includes 0"
+    if delta.shrunk >= 0:
+        return f"below {_points(rules.strong_delta)} points"
+    return f"above {_points(rules.suboptimal_delta)} points"
+
+
+def classify(delta: Shrunk, decks_with: int, rules: RatingRules) -> tuple[str, str]:
+    """The rating of a shrunk win-rate difference and the sentence that decided it."""
     if delta.factor == 0:
         note = f"{delta.reason}; every rated card sits at the average difference {_points(delta.shrunk)} points"
         return (NOT_ENOUGH if delta.reason == REASON_FEW_ITEMS else "Average"), note
@@ -222,7 +233,7 @@ def _classify(delta: Shrunk, decks_with: int, rules: RatingRules) -> tuple[str, 
         return "Strong", _line(delta, decks_with)
     if delta.shrunk <= rules.suboptimal_delta and delta.high < 0:
         return "Sub-optimal", _line(delta, decks_with)
-    return "Average", _line(delta, decks_with)
+    return "Average", f"{_line(delta, decks_with)}; not Strong or Sub-optimal: {_average_cause(delta, rules)}"
 
 
 def _value(difference: Difference | None, side: str) -> float | None:
@@ -242,7 +253,7 @@ def _stat(
     if win_delta is None:
         rating, reasons = NOT_ENOUGH, [win_why]
     else:
-        rating, line = _classify(win_delta, measure.decks_with, rules)
+        rating, line = classify(win_delta, measure.decks_with, rules)
         reasons = [line]
         if cut_delta is None and cut_why:
             reasons.append(f"top-cut difference not available: {cut_why}")
@@ -296,10 +307,12 @@ def card_stats(
     return stats
 
 
+def _deck_order(stat: CardStat) -> tuple[bool, float, str]:
+    unrated = stat.rating == NOT_ENOUGH
+    return unrated, 0.0 if unrated else -stat.win_delta.shrunk, stat.name
+
+
 def rate_deck(field: CommanderField, deck_cards: Iterable[str], rules: RatingRules = RatingRules()) -> list[CardStat]:
-    """The deck's own cards, best shrunk win-rate difference first; cards without one come last, by name."""
+    """The deck's own cards, best shrunk win-rate difference first; every Not enough data card comes last, by name."""
     stats = card_stats(field, deck_cards, rules).values()
-    return sorted(
-        stats,
-        key=lambda stat: (stat.win_delta is None, 0.0 if stat.win_delta is None else -stat.win_delta.shrunk, stat.name),
-    )
+    return sorted(stats, key=_deck_order)

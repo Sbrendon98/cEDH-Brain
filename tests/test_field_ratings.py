@@ -8,7 +8,8 @@ import pytest
 
 from cedh_brain.field.estimates import difference
 from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, cluster_key
-from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, rate_deck, rules_text
+from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, classify, rate_deck, rules_text
+from cedh_brain.field.shrinkage import Shrunk
 from cedh_brain.snapshot import Snapshot
 
 KINNAN = "Kinnan, Bonder Prodigy"
@@ -137,7 +138,7 @@ def test_every_stat_is_labelled_and_comes_in_name_order(planted):
 def test_a_rated_card_states_the_numbers_that_decided_it(planted):
     (reason, *rest) = planted["A"].reasons
     assert re.fullmatch(
-        r"shrunk win-rate difference \+\d+\.\d points \(likely range \+\d+\.\d to \+\d+\.\d\), \d+ decks with the card",
+        r"shrunk win-rate difference \+\d+\.\d\d points \(likely range \+\d+\.\d\d to \+\d+\.\d\d\), \d+ decks with the card",
         reason,
     )
     assert str(planted["A"].decks_with) in reason
@@ -146,7 +147,7 @@ def test_a_rated_card_states_the_numbers_that_decided_it(planted):
 
 def test_the_rules_are_printed_with_their_thresholds():
     text = rules_text(RatingRules())
-    for expected in ("+1.0 points", "-1.0 points", "30 decks with", "30 without", "5 players"):
+    for expected in ("+1.00 points", "-1.00 points", "30 decks with", "30 without", "5 players"):
         assert expected in text
 
 
@@ -338,3 +339,121 @@ def test_sample_runs_fast_with_plausible_numbers(sample_field):
     assert BASIC_LANDS.isdisjoint(stats)
     assert KINNAN not in stats
     assert any(stat.win_delta is not None for stat in stats.values())  # 289 decks do rate some cards
+
+
+# ---- exact edges of the minimums and of the rating thresholds
+
+
+def two_groups(n_with, n_without, *, with_players=None, without_players=None):
+    """X in the first n_with decks. Wins vary so that every group has spread; players cycle when a count is given."""
+    entries = []
+    for i in range(n_with):
+        player = f"w{i % with_players}" if with_players else None
+        entries.append(entry(i, {"X"}, i % 4, 5, player=player))
+    for i in range(n_without):
+        player = f"o{i % without_players}" if without_players else None
+        entries.append(entry(1000 + i, set(), i % 3, 5, player=player))
+    return card_stats(field_of(entries))["X"]
+
+
+def test_exactly_the_minimum_number_of_decks_with_and_without_is_accepted():
+    stat = two_groups(30, 30)
+    assert (stat.decks_with, stat.decks_without) == (30, 30)
+    assert stat.win_delta is not None  # measured (one comparable card only: its spread is not estimable, but it is kept)
+
+
+def test_one_deck_short_with_the_card_is_rejected():
+    stat = two_groups(29, 30)
+    assert stat.win_delta is None and stat.reasons == ("fewer than 30 decks with the card",)
+
+
+def test_one_deck_short_without_the_card_is_rejected():
+    stat = two_groups(30, 29)
+    assert stat.win_delta is None and stat.reasons == ("fewer than 30 decks without the card",)
+
+
+def test_exactly_five_players_on_each_side_is_accepted():
+    stat = two_groups(30, 30, with_players=5, without_players=5)
+    assert stat.win_delta is not None
+
+
+def test_four_players_with_the_card_is_rejected_and_names_that_side():
+    stat = two_groups(30, 30, with_players=4)
+    assert stat.win_delta is None and stat.reasons[0] == "fewer than 5 players with the card"
+
+
+def test_four_players_without_the_card_is_rejected_and_names_that_side():
+    stat = two_groups(30, 30, without_players=4)
+    assert stat.win_delta is None and stat.reasons[0] == "fewer than 5 players without the card"
+
+
+def shrunk(value, *, low=None, high=None):
+    """A shrunk difference whose spread was estimated (factor > 0), with a range around `value`."""
+    return Shrunk(
+        raw=value,
+        se=0.02,
+        shrunk=value,
+        low=value - 0.03 if low is None else low,
+        high=value + 0.03 if high is None else high,
+        tau2=0.001,
+        factor=0.5,
+    )
+
+
+def test_strong_needs_the_difference_at_the_threshold_and_a_range_strictly_above_zero():
+    rules = RatingRules()
+    assert classify(shrunk(0.01, low=0.0), 50, rules)[0] == "Average"  # range reaches 0: not above it
+    assert classify(shrunk(0.01, low=1e-9), 50, rules)[0] == "Strong"  # exactly at the threshold counts
+    assert classify(shrunk(0.0099999, low=0.002), 50, rules)[0] == "Average"  # a hair under the threshold
+
+
+def test_sub_optimal_needs_the_difference_at_the_threshold_and_a_range_strictly_below_zero():
+    rules = RatingRules()
+    assert classify(shrunk(-0.01, high=0.0), 50, rules)[0] == "Average"
+    assert classify(shrunk(-0.01, high=-1e-9), 50, rules)[0] == "Sub-optimal"
+    assert classify(shrunk(-0.0099999, high=-0.002), 50, rules)[0] == "Average"
+
+
+def test_thresholds_come_from_the_rules():
+    rules = RatingRules(strong_delta=0.03, suboptimal_delta=-0.02)
+    assert classify(shrunk(0.025, low=0.01), 50, rules)[0] == "Average"
+    assert classify(shrunk(0.03, low=0.01), 50, rules)[0] == "Strong"
+    assert classify(shrunk(-0.02, high=-0.01), 50, rules)[0] == "Sub-optimal"
+
+
+def test_an_average_card_says_which_condition_failed():
+    rules = RatingRules()
+    below = classify(shrunk(0.0099999, low=0.002), 50, rules)[1]
+    assert "below +1.00 points" in below
+    assert "+0.99 points" in below  # a value just under the threshold never prints as the threshold
+    above = classify(shrunk(-0.0099999, high=-0.002), 50, rules)[1]
+    assert "above -1.00 points" in above and "-0.99 points" in above
+    assert "likely range includes 0" in classify(shrunk(0.02, low=-0.005), 50, rules)[1]
+    assert "likely range includes 0" in classify(shrunk(-0.02, high=0.005), 50, rules)[1]
+    assert "below +1.00 points" in classify(shrunk(0.0, low=-0.03), 50, rules)[1]
+    assert "above -1.00 points" in classify(shrunk(-0.004, high=0.02), 50, rules)[1]
+
+
+def test_strong_and_sub_optimal_reasons_carry_no_failure_note():
+    rules = RatingRules()
+    rating, reason = classify(shrunk(0.0123, low=0.004), 118, rules)
+    assert rating == "Strong"
+    assert reason == "shrunk win-rate difference +1.23 points (likely range +0.40 to +4.23), 118 decks with the card"
+
+
+def test_displayed_points_are_cut_toward_zero_not_rounded_up():
+    reason = classify(shrunk(0.00996, low=-0.02), 50, RatingRules())[1]
+    assert "+0.99 points" in reason and "+1.00" not in reason.split("(")[0]
+
+
+def test_rate_deck_puts_every_not_enough_data_card_last_by_name_even_when_it_keeps_a_win_delta():
+    # two comparable cards only: their win_delta is kept (numbers shown) but the rating is Not enough data;
+    # `Rare` has no win_delta at all. All three are unrated, so they follow in name order.
+    base = three_twin_cards(2)
+    entries = tuple(
+        dataclasses.replace(e, cards=e.cards | {"Rare"}) if i < 5 else e for i, e in enumerate(base.entries)
+    )
+    rated = rate_deck(dataclasses.replace(base, entries=entries), ["T1", "T0", "Rare"])
+    assert [stat.rating for stat in rated] == ["Not enough data"] * 3
+    assert [stat.name for stat in rated] == ["Rare", "T0", "T1"]
+    assert rated[1].win_delta is not None and rated[0].win_delta is None
