@@ -228,3 +228,35 @@ def test_a_confirmation_p_value_exactly_at_the_limit_confirms():
     limit = one_sided_p(0.03, 0.02, 1)
     result = guard("pairs", [candidate("Edge", 0.10)], [check], confirm_p=limit)
     assert result.confirmed == 1 and result.unconfirmed == ()
+
+
+# ---- pins on the four rules a mutation gate would otherwise only catch later
+
+
+def test_a_lone_candidate_is_counted_as_the_whole_family_and_passes():
+    # m = 1, threshold 0.10 * 1 / 1 = 0.10; 0.09 clears it. A mutant using m + 1 would use 0.05 and reject it.
+    assert benjamini_hochberg([0.09], 0.10) == [True]
+
+
+def test_the_comparison_at_the_threshold_is_inclusive():
+    # m = 1, threshold 0.5 * 1 / 1 = 0.5; a p-value exactly at the threshold is rejected ("<=", not "<")
+    assert benjamini_hochberg([0.5], 0.5) == [True]
+
+
+def test_the_largest_passing_rank_is_used_not_the_first_failure():
+    # m = 2, q = 0.5: thresholds 0.25 and 0.50. Rank 1 (0.3) fails, rank 2 (0.4) passes, so k = 2 and both go.
+    assert benjamini_hochberg([0.3, 0.4], 0.5) == [True, True]
+
+
+def test_q_and_confirm_p_are_told_apart():
+    # discovery z = 1.80 (two-sided p = 0.0719) and confirmation z = 1.70 (one-sided p = 0.0446).
+    # At the defaults (q = 0.10, confirm_p = 0.05) the discovery p clears 0.10 and the confirmation p clears 0.05.
+    # Swapping the two values (q = 0.05, confirm_p = 0.10) must stop it at discovery.
+    discovery = [candidate("Swap", 1.80 * 0.02)]
+    confirmation = [candidate("Swap", 1.70 * 0.02)]
+    assert normal_p_value(1.80 * 0.02, 0.02) == pytest.approx(0.0719, abs=1e-4)
+    assert one_sided_p(1.70 * 0.02, 0.02, 1) == pytest.approx(0.0446, abs=1e-4)
+    defaults = guard("pairs", discovery, confirmation)
+    assert defaults.passed_discovery == 1 and defaults.confirmed == 1
+    swapped = guard("pairs", discovery, confirmation, q=0.05, confirm_p=0.10)
+    assert swapped.passed_discovery == 0 and swapped.confirmed == 0
