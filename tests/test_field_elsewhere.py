@@ -116,11 +116,11 @@ def test_the_home_set_is_left_out_even_when_it_holds_the_package():
     assert [row.label for row in result.rows] == [ONE]
 
 
-def test_a_commander_of_another_set_held_by_all_its_decks_matches_all_of_them():
-    snap = hand_built(event("t", [seat("a", ONE, "Card X"), seat("b", TWO), seat("c", TWO, "Card X")]))
+def test_a_commander_of_another_set_is_a_card_only_where_a_deck_plays_it_in_its_ninety_nine():
+    snap = hand_built(event("t", [seat("a", ONE, TWO), seat("b", ONE), seat("c", TWO), seat("d", TWO)]))
     rows = {row.label: row for row in package_elsewhere(snap, [TWO], [], None, None, {HOME}).rows}
-    assert rows[TWO].decks == 2 and rows[TWO].field_decks == 2 and rows[TWO].play_rate == 1.0
-    assert rows[TWO].win.rest.numerator == 0 and rows[TWO].win.delta is None
+    assert list(rows) == [ONE]
+    assert (rows[ONE].decks, rows[ONE].field_decks) == (1, 2)
 
 
 def test_a_set_whose_only_deck_is_excluded_by_the_package_is_absent():

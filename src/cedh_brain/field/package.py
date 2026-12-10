@@ -5,9 +5,6 @@ Names are matched on the front face. The matching decks are compared with the re
 average, which already contains them; the average is printed beside, so both readings are possible), using the same
 clustered ratio and difference as the card ratings. Everything reads "decks that include / exclude these cards" and
 "associated with", never as causes. The evidence word comes from the number of matching decks alone.
-
-A deck holds its own commanders as well as its cards, so a commander named as an include matches every deck of that
-commander set (used by the package in other commanders; a field's own commanders are refused as package cards).
 """
 from __future__ import annotations
 
@@ -62,13 +59,10 @@ class Roles:
     exclude: tuple[str, ...]
     any_: tuple[str, ...]
 
-    def matches(self, entry: FieldEntry, commanders: frozenset[str]) -> bool:
-        """Whether the deck holds every include card and no exclude card, its commanders counting as held."""
-
-        def holds(name: str) -> bool:
-            return name in entry.cards or name in commanders
-
-        return all(holds(name) for name in self.include) and not any(holds(name) for name in self.exclude)
+    def matches(self, entry: FieldEntry) -> bool:
+        """Whether the deck's main-deck cards hold every include card and no exclude card (commanders do not count)."""
+        cards = entry.cards
+        return all(name in cards for name in self.include) and not any(name in cards for name in self.exclude)
 
 
 @dataclass(frozen=True)
@@ -161,10 +155,9 @@ def analyse_package(
 def analyse_roles(field: CommanderField, roles: Roles) -> PackageResult:
     """The same analysis for roles already checked by ``package_roles``; every caller shares this estimator."""
     items = entry_items(field)
-    held = frozenset(field.commanders)
-    positions = [i for i, entry in enumerate(field.entries) if roles.matches(entry, held)]
+    positions = [i for i, entry in enumerate(field.entries) if roles.matches(entry)]
     matching = [field.entries[i] for i in positions]
-    seen = held.union(*(entry.cards for entry in field.entries))
+    seen = set().union(*(entry.cards for entry in field.entries))
     never_seen = tuple(sorted(name for name in (*roles.include, *roles.exclude, *roles.any_) if name not in seen))
     return _result(field, items, positions, roles, matching, never_seen)
 

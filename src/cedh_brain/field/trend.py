@@ -74,10 +74,10 @@ def _rate(numerator: int, denominator: int) -> float | None:
     return numerator / denominator if denominator else None
 
 
-def _slice(index: int, newest: int, entries: list[FieldEntry], roles: Roles, held: frozenset[str]) -> TrendSlice:
+def _slice(index: int, newest: int, entries: list[FieldEntry], roles: Roles) -> TrendSlice:
     matching, rest = [], []
     for entry in entries:
-        (matching if roles.matches(entry, held) else rest).append(entry)
+        (matching if roles.matches(entry) else rest).append(entry)
     wins_with, games_with = _record(matching)
     wins_rest, games_rest = _record(rest)
     decks = len(entries)
@@ -97,7 +97,6 @@ def _slice(index: int, newest: int, entries: list[FieldEntry], roles: Roles, hel
 def package_trend(field: CommanderField, include: Iterable[str] = (), exclude: Iterable[str] = ()) -> PackageTrend:
     """The package's decks per 30-day slice of ``field``, counted back from its newest dated deck."""
     roles = package_roles(field.commanders, include, exclude)
-    held = frozenset(field.commanders)
     dated = [entry for entry in field.entries if entry.started_at is not None]
     undated = len(field.entries) - len(dated)
     if not dated:
@@ -107,6 +106,6 @@ def package_trend(field: CommanderField, include: Iterable[str] = (), exclude: I
     for entry in dated:
         groups.setdefault(slice_index(newest - entry.started_at), []).append(entry)
     slices = tuple(
-        _slice(index, newest, groups.get(index, []), roles, held) for index in range(max(groups), -1, -1)
+        _slice(index, newest, groups.get(index, []), roles) for index in range(max(groups), -1, -1)
     )
     return PackageTrend(field.commanders, roles.include, roles.exclude, newest, undated, slices)

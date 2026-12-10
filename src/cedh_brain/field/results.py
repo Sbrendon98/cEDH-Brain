@@ -41,8 +41,7 @@ def best_results(
 ) -> tuple[BestResult, ...]:
     """The matching decks of ``field`` that made a known cut, best first, at most ``limit``."""
     roles = package_roles(field.commanders, include, exclude)
-    held = frozenset(field.commanders)
-    cut = sorted((e for e in field.entries if e.cut is True and roles.matches(e, held)), key=_order)[:limit]
+    cut = sorted((e for e in field.entries if e.cut is True and roles.matches(e)), key=_order)[:limit]
     return tuple(
         BestResult(e.tournament_name, e.started_at, e.tournament_size, e.player_name, e.wins, e.draws, e.losses)
         for e in cut
