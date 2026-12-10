@@ -14,15 +14,18 @@ ATTRIBUTION = "Data provided by TopDeck.gg"
 
 
 def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days: int, now: int | None = None) -> dict:
+    if days <= 0:
+        raise ValueError("days must be positive")
     end = now if now is not None else int(time.time())
     start = unix_days_ago(days, now=end)
     snapshot = Snapshot(path)
     requests = 0
     tournaments_received = 0
     started = time.monotonic()
-    for window_start, window_end in split(start, end, window_days):
+    for index, (window_start, window_end) in enumerate(split(start, end, window_days)):
+        if index:
+            client.wait(SECONDS_BETWEEN_REQUESTS)
         standings_raw = client.tournaments_between(window_start, window_end)
-        client.wait(SECONDS_BETWEEN_REQUESTS)
         rounds_raw = client.tournaments_between(window_start, window_end, with_rounds=True)
         requests += 2
         tournaments_received += len(standings_raw) + len(rounds_raw)
@@ -41,10 +44,17 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
     }
 
 
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return value
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--days", type=int, default=365)
-    parser.add_argument("--window-days", type=int, default=30)
+    parser.add_argument("--days", type=positive_int, default=365)
+    parser.add_argument("--window-days", type=positive_int, default=30)
     parser.add_argument("--out", default=None)
     args = parser.parse_args()
     path = Path(args.out) if args.out else data_dir() / "topdeck" / "snapshot.jsonl.gz"

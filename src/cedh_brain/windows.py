@@ -12,6 +12,8 @@ def unix_days_ago(days: int, now: int | None = None) -> int:
 
 
 def split(start: int, end: int, days: int = 30) -> list[tuple[int, int]]:
+    if days <= 0:
+        raise ValueError("window days must be positive")
     size = days * DAY_SECONDS
     windows = []
     cursor = start
