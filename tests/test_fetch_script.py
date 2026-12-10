@@ -6,22 +6,23 @@ from scripts.topdeck_fetch import fetch_snapshot
 
 class RecordingClient:
     def __init__(self):
-        self.queries = []
+        self.events = []
         self.waits = []
 
     def tournaments_between(self, start, end, *, with_rounds=False):
-        self.queries.append((start, end, with_rounds))
+        self.events.append("query")
         return []
 
     def wait(self, seconds):
+        self.events.append("wait")
         self.waits.append(seconds)
 
 
-def test_fetch_waits_between_windows(tmp_path):
+def test_fetch_waits_before_every_request_except_the_first(tmp_path):
     client = RecordingClient()
     fetch_snapshot(client, tmp_path / "snap.jsonl.gz", days=2, window_days=1, now=1_700_200_000)
-    assert len(client.queries) == 4
-    assert client.waits == [SECONDS_BETWEEN_REQUESTS]
+    assert client.waits == [SECONDS_BETWEEN_REQUESTS] * 3
+    assert client.events == ["query"] + ["wait", "query"] * 3
 
 
 def test_fetch_rejects_zero_days_without_contacting_the_api(tmp_path):

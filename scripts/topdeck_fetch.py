@@ -22,10 +22,13 @@ def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days:
     requests = 0
     tournaments_received = 0
     started = time.monotonic()
-    for index, (window_start, window_end) in enumerate(split(start, end, window_days)):
-        if index:
+    first = True
+    for window_start, window_end in split(start, end, window_days):
+        if not first:
             client.wait(SECONDS_BETWEEN_REQUESTS)
+        first = False
         standings_raw = client.tournaments_between(window_start, window_end)
+        client.wait(SECONDS_BETWEEN_REQUESTS)
         rounds_raw = client.tournaments_between(window_start, window_end, with_rounds=True)
         requests += 2
         tournaments_received += len(standings_raw) + len(rounds_raw)
