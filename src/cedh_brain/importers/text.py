@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 from cedh_brain.deck import CardEntry, Deck
 
@@ -38,6 +39,15 @@ def parse_line(line: str) -> CardEntry | None:
     return CardEntry(name.strip(), int(quantity) if quantity else 1, "main", collector, set_code, tags)
 
 
+def _board_for(group: str) -> str:
+    """Name the board a group places its cards on."""
+    if "commander" in group:
+        return "commander"
+    if group in MAIN_GROUPS:
+        return "main"
+    return group
+
+
 def parse_decklist(text: str, *, source_url: str | None = None) -> Deck:
     group = "main"
     placed: list[tuple[CardEntry, str]] = []
@@ -50,7 +60,7 @@ def parse_decklist(text: str, *, source_url: str | None = None) -> Deck:
             continue
         entry = parse_line(line)
         if entry is not None:
-            placed.append((entry, group))
+            placed.append((replace(entry, board=_board_for(group)), group))
     commanders = tuple(entry for entry, place in placed if "commander" in place)
     cards = tuple(entry for entry, place in placed if place in MAIN_GROUPS)
     extra: dict[str, list[CardEntry]] = {}

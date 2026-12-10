@@ -16,6 +16,7 @@ def test_a_line_without_a_quantity_counts_as_one():
 def test_commander_group_holds_the_commander():
     deck = parse_decklist("//Commander\n1 Kinnan, Bonder Prodigy\n//Mainboard\n1 Forest\n")
     assert [card.name for card in deck.commanders] == ["Kinnan, Bonder Prodigy"]
+    assert deck.commanders[0].board == "commander"
     assert [card.name for card in deck.cards] == ["Forest"]
 
 
@@ -24,6 +25,7 @@ def test_other_groups_are_kept_as_extra_boards():
     assert [card.name for card in deck.cards] == ["Forest"]
     assert list(deck.extra_boards) == ["considering"]
     assert [card.name for card in deck.extra_boards["considering"]] == ["Carpet of Flowers"]
+    assert deck.extra_boards["considering"][0].board == "considering"
 
 
 def test_set_and_collector_number_are_kept():
