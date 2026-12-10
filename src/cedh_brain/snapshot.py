@@ -69,27 +69,30 @@ def _cut_ids(rounds: list[dict]) -> frozenset[str]:
     return frozenset(ids)
 
 
+def _has_top_round(rounds: list[dict]) -> bool:
+    return any(str(played.get("round", "")).lower().startswith("top") for played in rounds)
+
+
+def _tournament(item: dict, rounds: list[dict]) -> Tournament:
+    top_cut = item.get("topCut") or 0
+    return Tournament(
+        tid=item["TID"],
+        name=item.get("tournamentName") or "",
+        started_at=item.get("startDate") or 0,
+        top_cut=top_cut,
+        standings=tuple(_standing(row) for row in item.get("standings") or []),
+        cut_player_ids=_cut_ids(rounds),
+        cut_known=top_cut == 0 or _has_top_round(rounds),
+    )
+
+
 def normalise(raw: list[dict], rounds_raw: list[dict] | None = None, *, now: int | None = None) -> list[Tournament]:
     rounds_by_tid = {item["TID"]: item.get("rounds") or [] for item in rounds_raw or []}
     tournaments = []
     for item in raw:
-        started = item.get("startDate") or 0
-        if now is not None and started > now:
+        if now is not None and (item.get("startDate") or 0) > now:
             continue
-        standings = tuple(_standing(row) for row in item.get("standings") or [])
-        rounds = rounds_by_tid.get(item["TID"], [])
-        has_top_round = any(str(played.get("round", "")).lower().startswith("top") for played in rounds)
-        tournaments.append(
-            Tournament(
-                tid=item["TID"],
-                name=item.get("tournamentName") or "",
-                started_at=started,
-                top_cut=item.get("topCut") or 0,
-                standings=standings,
-                cut_player_ids=_cut_ids(rounds),
-                cut_known=(item.get("topCut") or 0) == 0 or has_top_round,
-            )
-        )
+        tournaments.append(_tournament(item, rounds_by_tid.get(item["TID"], [])))
     return tournaments
 
 

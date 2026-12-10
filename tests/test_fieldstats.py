@@ -144,3 +144,15 @@ def test_selection_gap_is_none_when_no_entry_has_a_deck(tmp_path):
     snapshot = Snapshot(tmp_path / "s.jsonl.gz")
     snapshot.merge([tournament("t1", [Standing("a", "a", 0, 0, 0, (), None)], 4, {"a"})])
     assert selection_gap(snapshot) is None
+
+
+def test_selection_gap_win_rate_counts_draws_and_losses_in_its_denominator(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    covered = standing("a", KINNAN, 2, 1, 3)
+    snapshot.merge([tournament("t1", [covered], 4, {"a"})])
+    assert selection_gap(snapshot)["covered win rate"] == 2 / 6
+
+
+def test_an_empty_field_with_a_declared_cut_adds_no_expected_top_cut():
+    empty = Tournament("t1", "Cup", 1_700_000_000, 4, (), frozenset())
+    assert entry_stats([(empty, standing("a", KINNAN))]).expected_top_cuts == 0
