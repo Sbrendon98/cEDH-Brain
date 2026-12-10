@@ -1,0 +1,81 @@
+import json
+from pathlib import Path
+
+from cedh_brain.snapshot import Snapshot, Standing, Tournament, from_records, is_complete, normalise, to_records
+
+FIXTURES = Path(__file__).parent / "fixtures" / "topdeck"
+
+
+def load(name):
+    return json.loads((FIXTURES / name).read_text())
+
+
+def kinnan_entry(wins=2, draws=1, losses=1):
+    return Standing("Ana", "p1", wins, draws, losses, ("Kinnan, Bonder Prodigy",), (("Forest", "0c", 99),))
+
+
+def test_normalise_reads_a_real_standings_response():
+    by_tid = {t.tid: t for t in normalise(load("standings-sample.json"), now=1_800_000_000)}
+    kinnan = by_tid["cdh-hobby-quest-5"]
+    assert kinnan.top_cut == 4
+    assert kinnan.standings[0].commanders == ("Kinnan, Bonder Prodigy",)
+    assert kinnan.standings[0].cards[0][1]
+    assert is_complete(kinnan.standings[0]) is False  # the saved sample keeps only the first 12 cards of each deck
+
+
+def test_a_tournament_dated_after_now_is_left_out():
+    raw = load("standings-sample.json")
+    raw[0]["startDate"] = 1_900_000_000
+    tids = {t.tid for t in normalise(raw, now=1_800_000_000)}
+    assert raw[0]["TID"] not in tids
+    assert len(tids) == len(raw) - 1
+
+
+def test_cut_players_come_from_the_top_rounds():
+    tournaments = normalise(load("standings-sample.json"), load("rounds-sample.json"), now=1_800_000_000)
+    kinnan = next(t for t in tournaments if t.tid == "cdh-hobby-quest-5")
+    in_cut = [s for s in kinnan.standings if s.player_id in kinnan.cut_player_ids]
+    assert 0 < len(in_cut) <= kinnan.top_cut
+
+
+def test_an_entry_with_no_submitted_deck_keeps_none_cards():
+    raw = load("standings-sample.json")
+    raw[0]["standings"][0].pop("deckObj")
+    first = normalise(raw, now=1_800_000_000)[0].standings[0]
+    assert first.cards is None
+    assert is_complete(first) is False
+
+
+def test_is_complete_needs_a_commander_and_100_cards():
+    short = Standing("Bo", "p2", 0, 0, 0, ("Kinnan, Bonder Prodigy",), (("Forest", "0c", 98),))
+    assert is_complete(kinnan_entry()) is True
+    assert is_complete(short) is False
+
+
+def test_merge_is_idempotent_by_tournament_id(tmp_path):
+    path = tmp_path / "snapshot.jsonl.gz"
+    snapshot = Snapshot(path)
+    one = [Tournament("t1", "Weekly", 1_700_000_000, 0, (kinnan_entry(),), frozenset())]
+    assert snapshot.merge(one) == 1
+    assert snapshot.merge(one) == 0
+    assert snapshot.merge(one + one) == 0
+    snapshot.save()
+    reloaded = Snapshot(path).tournaments()
+    assert [t.tid for t in reloaded] == ["t1"]
+    assert len(reloaded[0].standings) == 1
+
+
+def test_records_round_trip(tmp_path):
+    path = tmp_path / "s.jsonl.gz"
+    cut = Tournament("t2", "Cup", 1_700_000_000, 4, (kinnan_entry(4, 0, 1),), frozenset({"p1"}))
+    snapshot = Snapshot(path)
+    snapshot.merge([cut])
+    snapshot.save()
+    assert Snapshot(path).tournaments()[0] == cut
+    assert snapshot.span() == (1_700_000_000, 1_700_000_000)
+
+
+def test_an_empty_snapshot_has_no_span(tmp_path):
+    assert Snapshot(tmp_path / "none.jsonl.gz").span() is None
+    assert to_records([]) == []
+    assert from_records([]) == []
