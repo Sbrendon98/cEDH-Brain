@@ -359,3 +359,12 @@ def test_a_minimum_size_that_keeps_nothing_gives_an_empty_field():
 def test_a_minimum_below_one_is_refused_with_a_message_naming_it(bad):
     with pytest.raises(ValueError, match="min_players"):
         build_field(snapshot(), {KINNAN}, min_players=bad)
+
+
+def test_an_entry_of_a_tournament_without_a_cut_has_top_cut_size_zero():
+    entries = build_field(snapshot(tournament("t", [standing("a", cards=deck("X"))])), {KINNAN}, since_days=None).entries
+    assert [e.top_cut for e in entries] == [0]
+    entries = build_field(
+        snapshot(tournament("t", [standing("a", cards=deck("X"))], top_cut=4)), {KINNAN}, since_days=None
+    ).entries
+    assert [e.top_cut for e in entries] == [4]

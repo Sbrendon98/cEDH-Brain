@@ -408,7 +408,7 @@ def test_rate_deck_puts_every_not_enough_data_card_last_by_name_even_when_it_kee
     assert rated[1].win_delta is not None and rated[0].win_delta is None
 
 
-def testwin_items_count_draws_and_losses_as_games():
+def test_win_items_count_draws_and_losses_as_games():
     from cedh_brain.field.ratings import win_item
 
     played = FieldEntry("t", "p", frozenset(), 1, 2, 3, None, None, 1)
