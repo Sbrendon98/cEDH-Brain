@@ -4,7 +4,9 @@ Definitions:
 - a commander is the set of front-face names of a deck's commanders, so a partner pair is one commander and the
   order of its two names does not matter (``cedh_brain.commanders``);
 - the field is the entries of ``commander_entries`` (exactly that set) that have a complete decklist, inside an
-  optional window that ends at the newest saved tournament (``Snapshot.last_days``);
+  optional window that ends at the newest saved tournament (``Snapshot.last_days``) and an optional minimum
+  tournament size (``Snapshot.min_players``: standings, with or without a list), both applied before anything is
+  counted;
 - a deck's cards are the front-face names of its main-deck cards, basic lands and every commander removed; quantity is
   ignored, so a card played twice is one name (singleton format makes this the same thing, apart from
   relentless-style cards, which is accepted);
@@ -45,6 +47,7 @@ class CommanderField:
     entries: tuple[FieldEntry, ...]
     window_days: int | None
     snapshot_span: tuple[int, int] | None
+    min_players: int | None = None
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -82,14 +85,25 @@ def _entry(tournament: Tournament, standing: Standing, commanders: frozenset[str
 
 
 def build_field(
-    snapshot: Snapshot, commanders: Iterable[str], *, since_days: int | None = DEFAULT_WINDOW_DAYS
+    snapshot: Snapshot,
+    commanders: Iterable[str],
+    *,
+    since_days: int | None = DEFAULT_WINDOW_DAYS,
+    min_players: int | None = None,
 ) -> CommanderField:
-    """The field of the commander set ``commanders`` (front-face names, any order); the span is that of the tournaments used."""
+    """The field of the commander set ``commanders`` (front-face names, any order); the span is that of the tournaments used.
+
+    ``min_players`` keeps tournaments of at least that many players; below 1 is refused.
+    """
+    if min_players is not None and min_players < 1:
+        raise ValueError(f"min_players must be at least 1, not {min_players}")
     names = commander_names(commanders)
     window = snapshot if since_days is None else snapshot.last_days(since_days)
+    if min_players is not None:
+        window = window.min_players(min_players)
     entries = tuple(
         _entry(tournament, standing, names)
         for tournament, standing in commander_entries(window, names)
         if is_complete(standing)
     )
-    return CommanderField(tuple(sorted(names)), entries, since_days, window.span())
+    return CommanderField(tuple(sorted(names)), entries, since_days, window.span(), min_players)

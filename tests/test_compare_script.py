@@ -114,6 +114,20 @@ def test_compare_accepts_a_pair_label(tmp_path):
     assert f"{THRASIOS} / {TYMNA}" in text
 
 
+def test_compare_accepts_a_pair_label_and_a_minimum_size(tmp_path):
+    path = saved(
+        tmp_path,
+        [pair_tournament("small", 1_700_000_000, 4), pair_tournament("big", 1_700_000_100, 30)],
+    )
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(path, f"{THRASIOS} / {TYMNA}", min_players=30)
+    text = out.getvalue()
+    assert "entries: 30 (" in text
+    assert "tournaments of 30+ players" in text
+    assert f"{THRASIOS} / {TYMNA}" in text
+
+
 def test_compare_accepts_an_iterable_of_names(tmp_path):
     path = saved(tmp_path, [pair_tournament("big", 1_700_000_000, 30)])
     out = io.StringIO()
@@ -132,3 +146,30 @@ def test_compare_does_not_count_a_deck_that_shares_only_one_commander(tmp_path):
     with redirect_stdout(out):
         topdeck_compare.report(path, f"{THRASIOS} / {TYMNA}")
     assert "entries: 1 (" in out.getvalue()
+
+
+def test_the_minimum_size_also_filters_the_entries_compared_with_a_saved_page(tmp_path):
+    day = 86_400
+    path = saved(
+        tmp_path,
+        [
+            pair_tournament("old", 1_700_000_000, 5),
+            pair_tournament("small", 1_700_000_000 + 200 * day, 4),
+            pair_tournament("big", 1_700_000_000 + 200 * day + 100, 30),
+        ],
+    )
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(
+            path, (THRASIOS, TYMNA), reference_entries=40, reference_days=180, min_players=30
+        )
+    assert "last 180 days: 30 entries (30 entries, exact); reference 40" in out.getvalue()
+
+
+def test_the_command_line_refuses_a_minimum_size_below_one(monkeypatch, capsys):
+    import pytest
+
+    monkeypatch.setattr("sys.argv", ["topdeck_compare", "--commander", KINNAN, "--min-players", "-3"])
+    with pytest.raises(SystemExit):
+        topdeck_compare.main()
+    assert "--min-players" in capsys.readouterr().err

@@ -40,9 +40,11 @@ def failing_fetch(url, headers, body=None):
     raise urllib.error.URLError("no combos today")
 
 
-def report_of(source=RATED_TEXT, snapshot=None, fetch=combo_fetch, tmp_path=None):
+def report_of(source=RATED_TEXT, snapshot=None, fetch=combo_fetch, tmp_path=None, *, since_days=180, min_players=None):
     snapshot = snapshot or Snapshot(SAMPLE)
-    return rating_report(source, snapshot, small_store(), tmp_path / "combos", fetch)
+    return rating_report(
+        source, snapshot, small_store(), tmp_path / "combos", fetch, since_days=since_days, min_players=min_players
+    )
 
 
 @pytest.fixture
@@ -71,6 +73,32 @@ def test_a_pair_deck_report_names_both_commanders_and_uses_only_the_pair_field(t
     lines = report.sections()[0][2]
     assert any(line.startswith("commander: Thrasios, Triton Hero / Tymna the Weaver") for line in lines)
     assert any(line.startswith("decks: 22 (exact)") for line in lines)
+
+
+def test_a_tournament_size_filter_is_printed_beside_the_window(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths, min_players=50)
+    lines = report.sections()[0][2]
+    window = next(line for line in lines if line.startswith("window:"))
+    assert "50+ players" in window and "days" in window
+    assert len(report.field) == 16 and report.field.min_players == 50
+    assert report.to_dict()["field"]["min_players"] == 50
+
+
+def test_a_filter_that_removes_every_deck_says_zero_decks_and_shows_no_estimate(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths, min_players=101)
+    sections = {title: lines for title, _, lines in report.sections()}
+    assert any("0 decks" in line for line in sections["Field"])
+    assert any("101+ players" in line for line in sections["Field"])
+    for title in ("Card ratings", "Insights", "Associations"):
+        assert sections[title] == ["not enough data (0 decks)"]
+    assert report.to_dict()["field"]["decks"] == 0
+
+
+def test_all_time_prints_no_window_length(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths, since_days=None)
+    assert report.since_days is None
+    assert report.field.window_days is None
+    assert any(line.startswith("window:") and "all time" in line for line in report.sections()[0][2])
 
 
 def test_the_rule_texts_and_credits_are_shown(tmp_paths):

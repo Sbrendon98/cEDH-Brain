@@ -86,7 +86,13 @@ def _print_commander(snapshot: Snapshot, commanders: frozenset[str]) -> None:
     print(f"conversion score: {'n/a' if score is None else round(score, 1)} ({selectors}, estimate)")
 
 
-def _print_reference(full: Snapshot, commanders: frozenset[str], reference_entries: int, reference_days: int) -> None:
+def _sized(snapshot: Snapshot, min_players: int | None) -> Snapshot:
+    return snapshot if min_players is None else snapshot.min_players(min_players)
+
+
+def _print_reference(
+    full: Snapshot, commanders: frozenset[str], reference_entries: int, reference_days: int, min_players: int | None
+) -> None:
     span = full.span()
     covered_days = 0 if span is None else (span[1] - span[0]) // DAY_SECONDS
     if covered_days < reference_days:
@@ -95,7 +101,7 @@ def _print_reference(full: Snapshot, commanders: frozenset[str], reference_entri
             f"the reference {reference_days} days (exact)"
         )
         return
-    ours = entry_stats(commander_entries(full.last_days(reference_days), commanders))
+    ours = entry_stats(commander_entries(_sized(full.last_days(reference_days), min_players), commanders))
     count = ours.entries if ours else 0
     print(
         f"last {reference_days} days: {count} entries ({count} entries, exact); "
@@ -111,12 +117,16 @@ def report(
     reference_entries: int | None = None,
     reference_days: int | None = None,
     since_days: int | None = None,
+    min_players: int | None = None,
 ) -> None:
     commanders = commander_identity(commander)
     full = Snapshot(path)
     snapshot = full if since_days is None else full.last_days(since_days)
     if since_days is not None:
         print(f"window: last {since_days} days before the newest saved tournament (exact)")
+    if min_players is not None:
+        print(f"filter: tournaments of {min_players}+ players (exact)")
+        snapshot = _sized(snapshot, min_players)
     _print_header(snapshot)
     deck_coverage = coverage(snapshot)
     print(
@@ -126,7 +136,7 @@ def report(
     _print_gap(gap_with_samples(snapshot))
     _print_commander(snapshot, commanders)
     if reference_entries is not None and reference_days is not None:
-        _print_reference(full, commanders, reference_entries, reference_days)
+        _print_reference(full, commanders, reference_entries, reference_days, min_players)
     print(ATTRIBUTION)
 
 
@@ -139,6 +149,7 @@ def main() -> None:
     parser.add_argument("--reference-entries", type=int)
     parser.add_argument("--reference-days", type=int)
     parser.add_argument("--since-days", type=positive_int, help="only count tournaments from the last N days")
+    parser.add_argument("--min-players", type=positive_int, help="only count tournaments of at least N players")
     args = parser.parse_args()
     path = Path(args.snapshot) if args.snapshot else snapshot_path()
     report(
@@ -147,6 +158,7 @@ def main() -> None:
         reference_entries=args.reference_entries,
         reference_days=args.reference_days,
         since_days=args.since_days,
+        min_players=args.min_players,
     )
 
 

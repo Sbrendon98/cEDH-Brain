@@ -340,3 +340,22 @@ def test_the_pair_fixture_holds_exactly_the_decks_of_the_set():
 
 def test_the_pair_fixture_is_unchanged_when_half_its_decks_reverse_their_commanders():
     assert len(build_field(reversed_half(Snapshot(PAIRS)), PAIR, since_days=None)) == 22
+
+
+@pytest.mark.parametrize(("min_players", "expected"), [(None, 22), (1, 22), (24, 22), (25, 18), (50, 16), (80, 12), (90, 5)])
+def test_a_minimum_tournament_size_keeps_only_the_bigger_events(min_players, expected):
+    field = pair_fixture_field(PAIR, min_players=min_players)
+    assert len(field) == expected
+    assert field.min_players == min_players
+
+
+def test_a_minimum_size_that_keeps_nothing_gives_an_empty_field():
+    field = pair_fixture_field(PAIR, min_players=101)
+    assert field.entries == () and len(field) == 0
+    assert field.min_players == 101
+
+
+@pytest.mark.parametrize("bad", [0, -3])
+def test_a_minimum_below_one_is_refused_with_a_message_naming_it(bad):
+    with pytest.raises(ValueError, match="min_players"):
+        build_field(snapshot(), {KINNAN}, min_players=bad)

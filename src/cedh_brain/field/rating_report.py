@@ -57,7 +57,7 @@ def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
 class RatingReport:
     commander: str
     field: CommanderField
-    since_days: int
+    since_days: int | None
     deck_cards: tuple[str, ...]
     stats: dict[str, CardStat]
     groups: Insights
@@ -70,13 +70,25 @@ class RatingReport:
 
     # ---- text
 
-    def _field_lines(self) -> list[str]:
+    def _players_text(self) -> str:
+        minimum = self.field.min_players
+        return "" if minimum is None else f", tournaments of {minimum}+ players"
+
+    def _header_lines(self) -> list[str]:
+        """The commander, the window with its tournament-size filter, and, with no decks, why there is no data."""
         lines = [f"commander: {self.commander}"]
         if self.field.snapshot_span is not None:
             start, end = self.field.snapshot_span
-            lines.append(f"window: {_day(start)} to {_day(end)} ({self.since_days} days, exact)")
+            days = "all time" if self.since_days is None else f"{self.since_days} days"
+            lines.append(f"window: {_day(start)} to {_day(end)} ({days}{self._players_text()}, exact)")
         if not self.field:
-            lines.append(f"no field data for {self.commander} in the last {self.since_days} days (0 decks)")
+            period = "over all time" if self.since_days is None else f"in the last {self.since_days} days"
+            lines.append(f"no field data for {self.commander} {period}{self._players_text()} (0 decks)")
+        return lines
+
+    def _field_lines(self) -> list[str]:
+        lines = self._header_lines()
+        if not self.field:
             return lines
         known = sum(1 for entry in self.field.entries if entry.cut is not None)
         players = len({entry.player_id for entry in self.field.entries if entry.player_id})
@@ -394,6 +406,7 @@ def _to_dict(report: RatingReport) -> dict:
         "since_days": report.since_days,
         "window": {"start": _day(start), "end": _day(end)},
         "field": {
+            "min_players": field.min_players,
             "decks": len(field),
             "decks_with_known_cut": sum(1 for entry in field.entries if entry.cut is not None),
             "players": len({entry.player_id for entry in field.entries if entry.player_id}),
@@ -462,15 +475,16 @@ def rating_report(
     store: CardStore,
     combo_cache: Path,
     fetch=default_fetch,
-    since_days: int = 180,
+    since_days: int | None = 180,
     refresh_combos: bool = False,
+    min_players: int | None = None,
 ) -> RatingReport:
     """Load a deck, build its commander's field, and rate its cards; a combo failure does not stop the report."""
     deck = load_deck(source, fetch)
     if not deck.commanders:
         raise _no_commander()
     commanders = commander_names(entry.name for entry in deck.commanders)
-    field = build_field(snapshot, commanders, since_days=since_days)
+    field = build_field(snapshot, commanders, since_days=since_days, min_players=min_players)
     normalised = normalise_cards((entry.name for entry in deck.cards), commanders)
     stats = card_stats(field, normalised) if field else {}
     groups = insights(field, normalised)
