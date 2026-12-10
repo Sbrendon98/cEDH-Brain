@@ -673,3 +673,37 @@ def test_the_single_route_is_still_get_named_and_has_no_body(cache_dir):
 
     CardStore(cache_dir, fetch).get("Sol Ring")
     assert seen == [("https://api.scryfall.com/cards/named?exact=Sol%20Ring", None)]
+
+
+def test_a_card_without_a_mana_value_has_zero():
+    assert CardData.from_scryfall({"name": "Mystery"}).cmc == 0
+
+
+def test_a_gap_of_exactly_the_minimum_does_not_wait_and_a_shorter_one_waits_the_rest(cache_dir):
+    time_ = FakeTime()
+    store = store_with(cache_dir, Answers(*[sol_ring_bytes()] * 3), time_)
+    store.get("A")
+    time_.now += MIN_SECONDS_BETWEEN_REQUESTS
+    store.get("B")
+    assert time_.waits == []
+    time_.now += MIN_SECONDS_BETWEEN_REQUESTS / 2
+    store.get("C")
+    assert time_.waits == [MIN_SECONDS_BETWEEN_REQUESTS / 2]
+
+
+@pytest.mark.parametrize("retry_after, expected", [("0", 0.0), ("0.5", 0.5)])
+def test_a_short_retry_after_is_waited_as_asked(cache_dir, retry_after, expected):
+    time_ = FakeTime()
+    fetch = Answers(rate_limited("u", retry_after), sol_ring_bytes())
+    store_with(cache_dir, fetch, time_).get("Sol Ring")
+    assert time_.waits[0] == expected
+    assert len(fetch.calls) == 2
+
+
+def test_refreshing_a_card_that_was_never_cached_just_fetches_it(cache_dir):
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    store = CardStore(cache_dir, fetch)
+    store.refresh("Sol Ring")
+    assert len(fetch.calls) == 1
+    assert store.get("Sol Ring").name == "Sol Ring"
+    assert len(fetch.calls) == 1
