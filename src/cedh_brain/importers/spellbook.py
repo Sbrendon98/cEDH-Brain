@@ -1,6 +1,7 @@
 """Load a Moxfield or Archidekt deck through Commander Spellbook's documented API."""
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -26,6 +27,8 @@ def import_deck_url(url: str, fetch: Fetcher = default_fetch) -> Deck:
         raise ImportFailed(f"Commander Spellbook could not load {url}: the site answered {error.code}.") from error
     except urllib.error.URLError as error:
         raise ImportFailed(f"Commander Spellbook could not load {url}: {error.reason}.") from error
+    except (OSError, http.client.HTTPException) as error:
+        raise ImportFailed(f"Commander Spellbook could not load {url}: {error}") from error
     try:
         payload = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError) as error:

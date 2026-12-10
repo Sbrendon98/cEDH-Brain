@@ -1,3 +1,4 @@
+import http.client
 import json
 import urllib.error
 
@@ -83,6 +84,22 @@ def test_an_offline_site_raises_an_error_naming_the_link():
 
     with pytest.raises(ImportFailed, match="moxfield.com/decks/offline"):
         import_deck_url("https://moxfield.com/decks/offline", offline)
+
+
+def test_a_timeout_raises_an_error_naming_the_link():
+    def timing_out(url, headers, body=None):
+        raise TimeoutError("timed out")
+
+    with pytest.raises(ImportFailed, match="moxfield.com/decks/slow"):
+        import_deck_url("https://moxfield.com/decks/slow", timing_out)
+
+
+def test_an_incomplete_read_raises_an_error_naming_the_link():
+    def truncated(url, headers, body=None):
+        raise http.client.IncompleteRead(b"", 1)
+
+    with pytest.raises(ImportFailed, match="moxfield.com/decks/cut"):
+        import_deck_url("https://moxfield.com/decks/cut", truncated)
 
 
 def test_partners_keep_their_order():
