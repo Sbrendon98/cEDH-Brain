@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from cedh_brain.field import elsewhere as elsewhere_module
 from cedh_brain.field.elsewhere import package_elsewhere
 from cedh_brain.field.field import build_field
 from cedh_brain.field.package import analyse_package
@@ -149,3 +150,18 @@ def test_the_snapshot_is_read_once_whatever_the_number_of_commander_sets(monkeyp
     rows = package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA}).rows
     assert len(rows) == 2
     assert len(reads) == 1
+
+
+def test_only_a_set_with_a_matching_deck_is_analysed(monkeypatch):
+    snap = hand_built(event("t", [seat("a", ONE, "Card X"), seat("b", ONE), seat("c", TWO), seat("d", TWO)]))
+    analysed = []
+    original = elsewhere_module.analyse_roles
+
+    def counting(field, roles):
+        analysed.append(field.commanders)
+        return original(field, roles)
+
+    monkeypatch.setattr(elsewhere_module, "analyse_roles", counting)
+    rows = package_elsewhere(snap, ["Card X"], [], None, None, {HOME}).rows
+    assert [row.label for row in rows] == [ONE]
+    assert analysed == [(ONE,)]
