@@ -1,0 +1,142 @@
+# Source recon (2026-12-09)
+
+Evidence only. Nothing here is built yet. All results are from this machine, on this date.
+
+## Discretion rules (owner instruction: stay out of trouble)
+
+- Official, documented APIs first. TopDeck.gg is the documented source for tournament data; Scryfall for cards; Commander Spellbook for combos and deck links.
+- Unofficial routes (cedh.io internals) were looked at once to understand how its stats are built. They are not a dependency of the design and are not called again.
+- No login-gated or quota-limited feature is exercised by automation. cedh.io deck analysis consumes the owner's monthly free quota and is left to the owner in their own browser.
+- Requests stay at human browsing volume, read-only, with visible attribution in the UI.
+- Each importer is labelled by the source it came from.
+
+## Deck importers
+
+| Importer | Route | Status |
+|---|---|---|
+| Text or file | Local file or pasted text | Not tested. No external dependency. |
+| EDHTop16 | Decklist page is server-rendered and holds the commander and full decklist | Works with a plain fetch |
+| Moxfield | Commander Spellbook `GET /card-list-from-url?url=<deck>` | Verified: returned `main` (99 entries) and `commanders` (1) for Moxfield deck `Mi4yPy0jFUGPx6pI5x3OVw`. No login, no browser |
+| Archidekt | Commander Spellbook `GET /card-list-from-url?url=<deck>` | Verified for deck `28932326` with only "Unlisted" ticked. The deck page also loads with a plain fetch. |
+
+### Commander Spellbook deck contract
+
+From its OpenAPI schema: a deck is exactly `main` and `commanders`, each a list of `{card, quantity}`. Card names only: no set, printing, extra boards (for example a "considering" list), price or tags. Scryfall supplies the card details.
+
+### Archidekt
+
+Deck `28932326` ("cedh_artifact_kinnan_deck") was tested three ways:
+
+| State | Request | Result |
+|---|---|---|
+| Private | Plain fetch of the deck page | 404 |
+| Private | Clean browser session | Page title "Missing deck - Archidekt" |
+| Private, and Private with Unlisted also ticked | Commander Spellbook `card-list-from-url` | 400 "Decklist not available" |
+| Unlisted only | Plain fetch of the deck page | 200, deck data present |
+
+With only "Unlisted" ticked, Commander Spellbook `card-list-from-url` returned 200: `main` (99 entries) and `commanders` (`Kinnan, Bonder Prodigy`). A plain fetch of the deck page also returned 200 (1.59 MB) and contains card groups (`categories`). Archidekt link import is therefore verified for this deck through Commander Spellbook. Not yet examined: what the embedded page data holds beyond card names and groups (printing, tags, prices); this page was fetched once and not analysed further.
+
+## Official Commander Spellbook API
+
+Base `https://backend.commanderspellbook.com/`. OpenAPI schema at `/schema/`. JSON keys are camelCase.
+
+Terms from its API root page: unauthenticated sparse requests ("a few HTTP calls per user interaction"), a named `User-Agent`, under 80 requests per minute, handle `429`, credit and link to commanderspellbook.com.
+
+| Endpoint | State |
+|---|---|
+| `GET /card-list-from-url` | Verified for Moxfield (above) |
+| `POST /card-list-from-text` | In the schema, not called |
+| `POST /find-my-combos` | In the schema, not called |
+| `GET /variants`, `/cards`, `/templates` | In the schema, not called |
+
+## Tournament and meta data
+
+| Source | Finding | Access |
+|---|---|---|
+| TopDeck.gg | Documented free API. `POST /api/v2/tournaments` searches completed tournaments and returns standings, decklists, `deckObj` and round tables. The Commander format string is `EDH`. Docs: `topdeck.gg/api/docs`. Spec: `topdeck.gg/openapi.json` | Free API key from `topdeck.gg/developers`, sent in the `Authorization` header. Visible attribution required. Rate limits 50 to 100 requests per minute by endpoint tier, 1,000,000 documents per day |
+| cedh.io | Built on TopDeck.gg data plus Commander Spellbook, synced nightly (its FAQ). Stats: conversion score, win rate, play rate, shrunk win-rate delta with interval, meta share. Deck rating = 60% win rate + 40% conversion. Free accounts get 3 deck analyses a month | Not used. Its `/api/*` routes reject plain requests (401) |
+| EDHTop16 | Commander and decklist per tournament entry | Plain fetch works |
+
+The owner holds a TopDeck.gg API key. It has not been used yet. It lives in `~/.config/cedh-brain/secrets.env`, outside the project, so it cannot be committed.
+
+### cedh.io sample page (one passive load, no login)
+
+Observed card stat fields: `name, oracle_id, type_line, mana_cost, cmc, image_uri_small, image_uri_normal, entries, wins, draws, losses, top_cuts, win_rate, conversion_rate, conversion_score, conversion_score_delta, play_rate, win_rate_delta, win_rate_delta_shrunk, win_rate_delta_interval {low, high}, entries_without, signal, in_deck`. The commander row adds `color_id` and `meta_share`.
+
+REA `analyze_web_bundle` on that page: 74 scripts observed and analyzed, 24 endpoint candidates, 2 route patterns. Evidence `ev_3917b53d…9fad64`.
+
+## Saved cedh.io analysis (offline layout reference)
+
+`docs/recon/reference/cedh-io-turbo-boy-analysis.htm`: the owner's own saved analysis of one Kinnan deck ("Turbo Boy"), read locally only. It is one deck's snapshot. It is not meta data and not an ingestion mechanism.
+
+Sections on the page, in order:
+
+1. Decklist Stats
+2. Commander Stats
+3. Quick Insights: High Performers, Hidden Gems, Consider Cutting, Popular Cards Missing
+4. Deck Composition: Type Breakdown, Mana Curve
+5. Known Combos
+6. Commander Trends: Win Rate, Meta Share, Win and Draw Rate by Seat
+7. Top Performing Decklists
+
+The saved file holds the rendered page, not the underlying stat fields, so its numbers must be read from the page text.
+
+## Browser session notes
+
+- A clean, unauthenticated browser (headless Chrome 158, omp's Chromium) gets a Cloudflare challenge on Moxfield.
+- The browser connection to the owner's own Chrome timed out on every attempt during recon. That path is unverified and is not needed: both Moxfield and Archidekt link import go through Commander Spellbook's documented endpoint, with no browser session and no direct request to either site.
+- The isolated browser used for recon was stopped and its temporary profile and downloaded site files were deleted.
+
+## Design rules
+
+- **Importers are independent.** Text or file, EDHTop16, Moxfield and Archidekt each load a deck on their own. Stats, comparison, UI and agents never depend on which importer was used.
+- **One normalized deck model, richer than any importer.** Per card: name, quantity, board, optional printing and set, optional tags. Per deck: source URL, importer used, commander list in order (partners and backgrounds keep their order), optional extra boards map (for example "considering"), and a list of import warnings. A field an importer cannot supply is recorded as null (unknown), never dropped or defaulted. Commander Spellbook's `main` and `commanders` shape is that importer's output only, not the internal schema.
+- **Both comparison paths are in scope (owner decision).** The second deck comes either from a link the owner pastes or from the top-cut lists for that commander in the tournament data.
+- **Metrics are labelled.** A number computed here from TopDeck.gg data is labelled "replicated"; a number from a page the owner saved is labelled "cedh.io". Replicated metrics are not described as identical to cedh.io's until the formulas and the TopDeck history are validated.
+- **Playwright has two separate jobs.** Occasional captures of public pages for layout reference, taken once and reused from a saved set; and tests of our own UI. Neither requires private routes or logged-in automation.
+
+## Prior work to port
+
+`/Users/xem/Downloads/kinnan_work/`: Scryfall card database with rulings (`kinnan_card_db.md`), Comprehensive Rules text, Commander Spellbook exports, EDHTop16 meta and decklist scrapes, the paired goldfish simulator. Notes: `/Users/xem/Downloads/Kinnan_Session_Notes.md`.
+
+## Owner decisions so far
+
+- UI: an interactive local web app plus visuals inside the omp chat.
+- Comparison: two decks side by side, same commander, with stats, cards, combos, mana sources and a mock primer for the other deck.
+- Agents: judge, deck builder and politics personas, all conversational.
+- Recon uses Reverse Engineer Anything (REA) on cedh.io and Archidekt.
+- Page editing: the owner edits the deck directly on the page (move cards in and out); stats, comparison and the mock primer update live. Agent-driven edits from the page are a possible later addition, not in the first build.
+- Mock primer freshness after an edit on the page: sections computed from the deck (stats, card lists, combos, mana analysis) regenerate immediately. Narrative sections written by agents are marked stale, with the deck version they were written for, until the owner asks for them to be rewritten. An edit never triggers agent rewriting on its own.
+- Architecture: one local Python library that imports, computes stats and compares decks, callable without a server. A local server, the page, the omp skill and the agents all use that one library (section 1 approved).
+- Agents: judge and deck builder only. The politics persona is dropped, because politics is a social skill rather than something this tool can calculate.
+- Write path, added to section 1: edits made on the page go through the local server into a versioned deck store (every saved deck keeps its versions), and stats and comparison are recomputed from the saved version. A suggestion store, shared by the chat and the page, holds pending suggestions until the owner applies or dismisses them.
+- Text import: extra groups, printings and tags are kept only when the pasted text supplies them. The export formats of Moxfield and Archidekt have not been tested yet, so which of those fields survive an export is unknown.
+- Cache freshness: every cached card and ruling records when it was retrieved and can be refreshed on request. Every tournament snapshot records the date range and the filters it was downloaded with (player count, format, type of event). Each result names the data it was computed from, so two results made at different times are not silently mixed.
+- Meta data sources (owner decision, revised): the TopDeck.gg API is the live source for tournament data, because EDHTop16's own API was made private about two months ago (owner's report) and EDHTop16 takes its data from TopDeck.gg. EDHTop16 is used only as saved snapshots, compared against TopDeck.gg's results as a cross-check. All field statistics (entries, conversion rate, meta share, win rate and the rest) are computed here from the raw tournament records. The TopDeck.gg key is therefore required. The key has not been used yet.
+- Section 3 approved. Every number on a deck is labelled either exact or estimate. Curve, colored pips against mana sources and card types are exact, since they follow from the card list. Cards drawn over a game, combo speed, win conditions and play style are estimates that rest on assumptions, so each shows its reasons and how sure it is. Every field statistic (win rate, conversion, play rate) is shown with the number of entries and top cuts behind it and a small-sample warning.
+- Card rating (owner request, modelled on cedh.io): for each card in a deck, compare it with other tournament decks of the same commander. Show play rate, the difference in win rate between decks that run it and decks that don't (shrunk toward the commander's average when few decks run it, with a likely range), the difference in top-cut rate, and the number of decks behind each number. Rate each card Strong, Average or Sub-optimal by a written rule, or "Not enough data" below a minimum sample. Also the four cedh.io insight groups: High Performers, Hidden Gems, Consider Cutting, Popular Cards Missing.
+- Correlations within one commander (owner request): cards that appear together more often than chance across that commander's tournament decks, full combos and how the decks running them placed, and groups of decks that share card sets (different builds of the same commander) with each group's record. These show what winning decks play, not what makes them win, and are worded as associations with sample sizes shown.
+- Free interaction: the count of zero-mana interactive spells is exact, but whether they can be used depends on conditions (a commander in play, a card to exile, life, alternative costs). Show the count split into always castable and conditionally castable, with the conditions listed.
+- Guard against false findings: checking many card pairs, combos and cards at once will throw up associations that are luck. Each association must rest on a minimum number of decks, and is reported with its size and a likely range. The search as a whole is checked for false discoveries (a held-out share of tournaments must show the same result, or a false-discovery limit is applied). Ratings and associations are observational labels and are never shown as proof that a card caused a result.
+- Section 3 approved with the safeguard against false findings.
+- Editing rules (section 4): only your own deck can be edited. A deck chosen for comparison stays read-only until the owner makes an editable copy of it, which then appears as one of the owner's saved decks. Edits never change the original deck on Moxfield or Archidekt.
+- Legality is warned about, never blocked. The checks follow card data, not a fixed rule: cards outside the commander's color identity, more copies than a card allows (some cards allow any number; basic lands are only the common case), banned cards, a commander pairing that is not allowed, and a total that differs from 100 cards (the commander included). Card data comes from Scryfall legality and Oracle text, with tests for the exceptions. A draft may be saved with warnings. A deck with warnings is labelled as not legal until they are fixed.
+- Section 4 approved.
+- Development discipline (owner instruction): follow ub-mode (`github.com/unclebob/ub-mode`) throughout the build: first make it work, then make it right, then practice. It is installed as a project skill at `.omp/skills/ub-mode/SKILL.md`. Its companion tools (crapper, dryer, mutator) are not installed yet. It asks for a push at the end, and this project has no remote repository yet, so the owner decides on the remote.
+- Judge boundaries (section 5): a rules answer must quote the Oracle text or ruling or the Comprehensive Rules rule number it rests on, with the date of the saved data it was checked against. A rules answer and a deck-building opinion are labelled differently. Nothing an agent writes can override legality warnings or combo results computed from source data. Regression tests use the tricky cases from the Kinnan notes: Kinnan's flip versus a search and Opposition Agent, Delighted Halfling mana and what it may pay for, summoning-sick Pili-Pala and noncreature copies, Veil of Summer, and Urza's Saga chapter III.
+- ub-mode tools: crapper, dryer and mutator all support Python and JavaScript according to their READMEs. None is installed yet. Local commits can start after `git init` in the project; pushing needs a remote from the owner and is never invented or done automatically.
+- Section 5 approved. The owner also asked that the build improve on the design where good coding and testing practice calls for it.
+- Section 6 approved. Build order, riskiest data first:
+  1. Deck format, text importer.
+  2. Card data from Scryfall, then legality warnings.
+  3. Early check of tournament data: first use of the TopDeck.gg key, how many tournaments and decklists it returns, whether decklists are complete, whether asking only for "EDH" events yields competitive events, and whether one number from a saved EDHTop16 or cedh.io page can be reproduced for the same date range. A failure here changes ratings, correlations and meta comparison, and is decided before those are built.
+  4. Link importers through Commander Spellbook, and the EDHTop16 importer.
+  5. Deck stats, then combos.
+  6. Field statistics.
+  7. Card ratings, insight groups and correlations with the safeguard against false findings.
+  8. Local server and page: one deck, comparison, editing, versions and the pending list.
+  9. Skill commands and chat visuals.
+  10. Judge and builder agents, and the narrative part of the mock primer.
+- End-to-end checks on the real system: paste each link type; load and compare two decks; edit, save and return to an earlier version of your own deck; apply one pending suggestion and dismiss another; reproduce one saved cedh.io number within the allowed difference; run the same question through chat and page and get matching numbers.
+- Tests: the automated test suite never contacts a site and uses saved copies of responses. Live requests are made only at two planned points: the early tournament-data check (step 3) and the final end-to-end run.
+- Repository: local only. The project is a local git repository with no remote; nothing is pushed.
