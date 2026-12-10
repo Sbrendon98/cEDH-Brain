@@ -1,0 +1,284 @@
+"""One labelled report for a deck, from fakes only: no test touches a network."""
+import json
+import urllib.error
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from cedh_brain.cards.resolve import resolve_deck
+from cedh_brain.combos import CREDIT as COMBO_CREDIT
+from cedh_brain.deckstats.hands import hand_odds
+from cedh_brain.deckstats.profile import PLAY_STYLE_RULES
+from cedh_brain.deckstats.report import CARD_CREDIT, EDHTOP16_CREDIT, deck_report
+from cedh_brain.importers.load import load_deck
+from cedh_brain.importers.spellbook import ImportFailed
+from cedh_brain.legality import legality_warnings
+from tests.helpers import card
+
+FIXTURES = Path(__file__).parent / "fixtures"
+COMBOS = (FIXTURES / "spellbook" / "find-my-combos-kinnan.json").read_bytes()
+SISAY_PAGE = (FIXTURES / "edhtop16" / "decklist-sisay.html").read_bytes()
+SISAY_URL = "https://edhtop16.com/tournament/mana-masters-winter-2026/decklist/1N4T28IVAAM7AP2SFVI1ceizYt73"
+
+TEXT = """// Commander
+1 Kinnan, Bonder Prodigy
+// Main
+1 Basalt Monolith
+2 Sol Ring
+1 Counterspell
+1 Beast Within
+2 Forest
+1 Island
+"""
+NO_COMMANDER_TEXT = "1 Sol Ring\n1 Forest\n"
+
+SECTIONS = [
+    ("Legality", "exact"),
+    ("Composition", "exact"),
+    ("Mana", "exact"),
+    ("Opening hands", "exact"),
+    ("Counted", "counted"),
+    ("Combos", "exact"),
+    ("Profile", "estimate"),
+]
+
+
+class FakeStore:
+    def __init__(self, cards):
+        self.cards = {data.name: data for data in cards}
+
+    def get(self, name):
+        return self.cards.get(name)
+
+
+def small_store():
+    return FakeStore(
+        [
+            replace(
+                card("Kinnan, Bonder Prodigy", mana_cost="{G}{U}", type_line="Legendary Creature — Human Druid"),
+                color_identity=("G", "U"),
+                legalities={"commander": "legal"},
+            ),
+            card("Basalt Monolith", mana_cost="{3}", type_line="Artifact", produced_mana=("C",)),
+            card("Sol Ring", mana_cost="{1}", type_line="Artifact", produced_mana=("C",), oracle_text="{T}: Add {C}{C}."),
+            card("Counterspell", mana_cost="{U}{U}", type_line="Instant", oracle_text="Counter target spell."),
+            card("Beast Within", mana_cost="{2}{G}", type_line="Instant", oracle_text="Destroy target permanent."),
+            card("Forest", type_line="Basic Land — Forest", produced_mana=("G",)),
+            card("Island", type_line="Basic Land — Island", produced_mana=("U",)),
+        ]
+    )
+
+
+class Fetcher:
+    """Answers the EDHTop16 page and the combos request; records every call."""
+
+    def __init__(self, combos=COMBOS, error=None):
+        self.combos = combos
+        self.error = error
+        self.calls = []
+
+    def __call__(self, url, headers, body=None):
+        self.calls.append(url)
+        if "edhtop16.com" in url:
+            return SISAY_PAGE
+        if self.error is not None:
+            raise self.error
+        return self.combos
+
+    def combo_calls(self):
+        return [url for url in self.calls if "commanderspellbook" in url]
+
+
+def report_for(tmp_path, source=TEXT, store=None, fetch=None, **kwargs):
+    fetch = Fetcher() if fetch is None else fetch
+    return deck_report(source, small_store() if store is None else store, tmp_path, fetch, **kwargs)
+
+
+def lines_of(report, title):
+    return next(lines for name, _basis, lines in report.sections() if name == title)
+
+
+def line_starting(lines, start):
+    return next(line for line in lines if line.startswith(start))
+
+
+def test_sections_come_in_the_ruled_order_with_their_basis(tmp_path):
+    report = report_for(tmp_path)
+    assert [(title, basis) for title, basis, _lines in report.sections()] == SECTIONS
+
+
+def test_the_curve_line_names_its_numbers_and_its_sample(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Composition")
+    assert "Mana curve: 0:0 1:2 2:1 3:2 4:0 5:0 6:0 7+:0 (5 nonland cards, exact)" in lines
+
+
+def test_the_pips_line_names_its_sample(tmp_path):
+    line = line_starting(lines_of(report_for(tmp_path), "Mana"), "Colored pips:")
+    assert line.startswith("Colored pips: W:0 U:2 B:0 R:0 G:1")
+    assert "5 nonland cards" in line and "exact" in line
+
+
+def test_the_keepable_line_names_the_chance_and_the_rule(tmp_path):
+    report = report_for(tmp_path)
+    odds = hand_odds(resolve_deck(load_deck(TEXT), small_store()))
+    line = line_starting(lines_of(report, "Opening hands"), "Keepable hand:")
+    assert f"{100 * odds.keepable:.1f}%" in line
+    assert odds.keepable_rule in line
+    assert odds.land_rule in lines_of(report, "Opening hands")
+
+
+def test_the_interaction_line_names_the_count_and_the_rule(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Counted")
+    assert "Interaction: 2 cards (counterspell or removal, by oracle-text rules)" in lines
+
+
+def test_the_counted_section_shows_each_rule_and_the_cards_behind_the_count(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Counted")
+    assert any(line.startswith("Counterspells: 1 card") and "counter target" in line for line in lines)
+    assert any(line.startswith("Counterspells found:") and "Counterspell" in line for line in lines)
+    assert any(line.startswith("Ramp: 3 cards") for line in lines)
+
+
+def test_the_combo_count_line_names_its_source(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Combos")
+    line = line_starting(lines, "Combos:")
+    assert line.startswith("Combos: 15 included")
+    assert "Commander Spellbook" in line and "exact" in line
+    assert any(line.startswith("129-4131:") and "Kinnan, Bonder Prodigy + Basalt Monolith" in line for line in lines)
+
+
+def test_the_play_style_line_names_its_label_its_basis_and_its_rules(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Profile")
+    line = line_starting(lines, "Play style:")
+    assert line.startswith("Play style: midrange (estimate, low confidence")
+    assert line_starting(lines, "Two-card combos:").startswith("Two-card combos: 1 (")
+    for rule_line in PLAY_STYLE_RULES.splitlines():
+        assert rule_line in lines
+
+
+def test_the_legality_section_lists_the_warnings_the_checker_finds(tmp_path):
+    report = report_for(tmp_path)
+    checked = legality_warnings(load_deck(TEXT), small_store())
+    assert list(report.warnings) == checked
+    assert [w.kind for w in checked] == ["copies", "card_total"]
+    lines = lines_of(report, "Legality")
+    assert "Warnings: 2 (9 cards checked against Scryfall legalities and the Commander deck rules, exact)" in lines
+    assert "copies: Sol Ring - More copies than the card allows." in lines
+    assert "card_total: 9 cards; a Commander deck has 100." in lines
+
+
+def test_a_deck_without_warnings_says_so(tmp_path):
+    store = small_store()
+    report = report_for(tmp_path, store=store, source="// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n" + "99 Forest\n")
+    lines = lines_of(report, "Legality")
+    assert any(line.startswith("Warnings: 0") for line in lines)
+    assert not any(line.startswith("card_total") for line in lines)
+
+
+def test_edhtop16_decks_carry_the_edhtop16_credit_and_text_decks_do_not(tmp_path):
+    text_report = report_for(tmp_path / "a")
+    assert text_report.credits == (CARD_CREDIT, COMBO_CREDIT)
+    assert CARD_CREDIT == "Card data from Scryfall"
+    top_report = report_for(tmp_path / "b", source=SISAY_URL, store=FakeStore([]))
+    assert top_report.credits == (CARD_CREDIT, COMBO_CREDIT, EDHTOP16_CREDIT)
+    assert EDHTOP16_CREDIT == "Deck list from EDHTop16"
+
+
+def test_missing_cards_are_named_and_the_rest_of_the_report_still_prints(tmp_path):
+    known = FakeStore([card("Sol Ring", mana_cost="{1}", type_line="Artifact", produced_mana=("C",))])
+    report = report_for(tmp_path, source=SISAY_URL, store=known)
+    assert "Sol Ring" not in report.missing and len(report.missing) == 99
+    lines = lines_of(report, "Composition")
+    line = line_starting(lines, "Missing card data:")
+    assert line.startswith("Missing card data: 99 cards (Sisay, Weatherlight Captain, Abrupt Decay")
+    assert "left out of the exact counts" in line and "counted in the hand-odds library" in line
+    assert [title for title, _basis, _lines in report.sections()] == [title for title, _ in SECTIONS]
+    assert "Mana curve: 0:0 1:1 2:0 3:0 4:0 5:0 6:0 7+:0 (1 nonland card, exact)" in lines
+
+
+def test_no_missing_line_when_every_card_is_known(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Composition")
+    assert not any(line.startswith("Missing card data") for line in lines)
+
+
+def test_combos_that_cannot_load_are_reported_and_the_profile_still_prints(tmp_path):
+    fetch = Fetcher(error=urllib.error.HTTPError("u", 503, "down", None, None))
+    report = report_for(tmp_path, fetch=fetch)
+    combo_lines = lines_of(report, "Combos")
+    assert combo_lines == ["Combos unavailable: Commander Spellbook could not load combos: the site answered 503."]
+    profile = lines_of(report, "Profile")
+    assert line_starting(profile, "Two-card combos:").startswith("Two-card combos: unavailable")
+    assert line_starting(profile, "Fast mana:").startswith("Fast mana: 2 cards")
+    assert line_starting(profile, "Play style:").startswith("Play style: not decided")
+    assert [title for title, _basis, _lines in report.sections()] == [title for title, _ in SECTIONS]
+
+
+def test_a_failed_combo_request_is_an_import_failure_that_names_the_message(tmp_path):
+    report = report_for(tmp_path, fetch=Fetcher(error=ImportFailed("no route")))
+    assert lines_of(report, "Combos") == ["Combos unavailable: no route"]
+
+
+def test_a_deck_without_a_commander_never_asks_for_combos(tmp_path):
+    fetch = Fetcher()
+    report = report_for(tmp_path, source=NO_COMMANDER_TEXT, fetch=fetch)
+    assert fetch.calls == []
+    (line,) = lines_of(report, "Combos")
+    assert line.startswith("Combos unavailable: no commander was found")
+    assert [title for title, _basis, _lines in report.sections()] == [title for title, _ in SECTIONS]
+
+
+def test_combos_are_cached_and_refresh_asks_again(tmp_path):
+    fetch = Fetcher()
+    report_for(tmp_path, fetch=fetch)
+    report_for(tmp_path, fetch=fetch)
+    assert len(fetch.combo_calls()) == 1
+    report_for(tmp_path, fetch=fetch, refresh_combos=True)
+    assert len(fetch.combo_calls()) == 2
+
+
+def test_an_unsupported_link_is_an_import_failure(tmp_path):
+    with pytest.raises(ImportFailed):
+        report_for(tmp_path, source="https://example.com/deck")
+
+
+def test_to_dict_is_plain_json_with_the_raw_numbers(tmp_path):
+    data = report_for(tmp_path).to_dict()
+    assert json.loads(json.dumps(data)) == data
+    assert [section["title"] for section in data["sections"]] == [title for title, _ in SECTIONS]
+    assert data["composition"]["curve"] == {"1": 2, "2": 1, "3": 2}
+    assert data["mana"]["pips"]["U"] == 2
+    assert 0 < data["hands"]["keepable"] <= 1
+    assert data["tags"]["counts"]["counterspell"] == 1
+    assert data["combos"]["included"][0]["id"] == "129-4131"
+    assert data["combos"]["included"][0]["cards"] == ["Kinnan, Bonder Prodigy", "Basalt Monolith"]
+    assert data["play_style"]["label"] == "midrange"
+    assert data["play_style"]["reasons"]
+    assert data["credits"] == [CARD_CREDIT, COMBO_CREDIT]
+    assert [w["kind"] for w in data["warnings"]] == ["copies", "card_total"]
+    assert data["missing"] == []
+
+
+def test_to_dict_for_a_deck_without_combos_marks_them_unavailable(tmp_path):
+    data = report_for(tmp_path, source=NO_COMMANDER_TEXT).to_dict()
+    assert json.loads(json.dumps(data)) == data
+    assert data["combos"] is None
+    assert data["combos_unavailable"].startswith("no commander was found")
+    assert data["play_style"] is None
+    assert data["profile"]["two_card_combos"] is None
+
+
+def test_hybrid_free_and_unproductive_cards_get_their_own_lines(tmp_path):
+    store = small_store()
+    store.cards["Boros Charm"] = card("Boros Charm", mana_cost="{R/W}{R/W}", type_line="Instant")
+    store.cards["Mox Opal"] = card("Mox Opal", mana_cost="{0}", type_line="Artifact", produced_mana=("W",))
+    store.cards["Command Tower"] = card("Command Tower", type_line="Land")
+    source = TEXT + "1 Boros Charm\n1 Mox Opal\n1 Command Tower\n"
+    report = report_for(tmp_path, source=source, store=store)
+    mana = lines_of(report, "Mana")
+    assert "Hybrid cards: Boros Charm (each hybrid symbol counts once per color it names)" in mana
+    assert line_starting(mana, "Lands without produced-mana data:").startswith("Lands without produced-mana data: Command Tower")
+    assert line_starting(mana, "Commander pips:").startswith("Commander pips: W:0 U:1 B:0 R:0 G:1")
+    counted = lines_of(report, "Counted")
+    assert line_starting(counted, "Free spells:").startswith("Free spells: 1 card (1 always free, 0 conditionally free; rule:")
+    assert "Always free: Mox Opal" in counted
