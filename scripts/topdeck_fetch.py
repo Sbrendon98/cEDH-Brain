@@ -1,0 +1,59 @@
+"""Save tournament records from TopDeck.gg in a local snapshot, one date window at a time."""
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+from cedh_brain.config import data_dir, load_secret
+from cedh_brain.snapshot import Snapshot, is_complete, normalise
+from cedh_brain.sources.topdeck import SECONDS_BETWEEN_REQUESTS, TopDeckClient
+from cedh_brain.windows import split, unix_days_ago
+
+ATTRIBUTION = "Data provided by TopDeck.gg"
+
+
+def fetch_snapshot(client: TopDeckClient, path: Path, *, days: int, window_days: int, now: int | None = None) -> dict:
+    end = now if now is not None else int(time.time())
+    start = unix_days_ago(days, now=end)
+    snapshot = Snapshot(path)
+    requests = 0
+    tournaments_received = 0
+    started = time.monotonic()
+    for window_start, window_end in split(start, end, window_days):
+        standings_raw = client.tournaments_between(window_start, window_end)
+        client.wait(SECONDS_BETWEEN_REQUESTS)
+        rounds_raw = client.tournaments_between(window_start, window_end, with_rounds=True)
+        requests += 2
+        tournaments_received += len(standings_raw) + len(rounds_raw)
+        snapshot.merge(normalise(standings_raw, rounds_raw, now=end))
+        snapshot.save()
+    tournaments = snapshot.tournaments()
+    standings = [standing for tournament in tournaments for standing in tournament.standings]
+    return {
+        "requests": requests,
+        "tournaments received": tournaments_received,
+        "seconds": round(time.monotonic() - started),
+        "bytes on disk": path.stat().st_size,
+        "tournaments": len(tournaments),
+        "entries": len(standings),
+        "entries with a complete deck": sum(1 for standing in standings if is_complete(standing)),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--days", type=int, default=365)
+    parser.add_argument("--window-days", type=int, default=30)
+    parser.add_argument("--out", default=None)
+    args = parser.parse_args()
+    path = Path(args.out) if args.out else data_dir() / "topdeck" / "snapshot.jsonl.gz"
+    client = TopDeckClient(load_secret("TOPDECK_API_KEY"))
+    summary = fetch_snapshot(client, path, days=args.days, window_days=args.window_days)
+    for name, value in summary.items():
+        print(f"{name}: {value}")
+    print(ATTRIBUTION)
+
+
+if __name__ == "__main__":
+    main()

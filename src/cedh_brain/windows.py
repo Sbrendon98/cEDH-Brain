@@ -1,0 +1,22 @@
+"""Date windows for bulk downloads."""
+from __future__ import annotations
+
+import time
+
+DAY_SECONDS = 86400
+
+
+def unix_days_ago(days: int, now: int | None = None) -> int:
+    current = now if now is not None else int(time.time())
+    return current - days * DAY_SECONDS
+
+
+def split(start: int, end: int, days: int = 30) -> list[tuple[int, int]]:
+    size = days * DAY_SECONDS
+    windows = []
+    cursor = start
+    while cursor < end:
+        stop = min(cursor + size, end)
+        windows.append((cursor, stop))
+        cursor = stop
+    return windows
