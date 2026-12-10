@@ -135,3 +135,17 @@ def test_min_players_drops_the_small_tournaments_before_any_set_is_counted():
     )
     rows = package_elsewhere(snap, ["Card X"], [], None, 3, {HOME}).rows
     assert [row.label for row in rows] == [TWO]
+
+
+def test_the_snapshot_is_read_once_whatever_the_number_of_commander_sets(monkeypatch, pairs):
+    reads = []
+    original = Snapshot.tournaments
+
+    def counting(self):
+        reads.append(self)
+        return original(self)
+
+    monkeypatch.setattr(Snapshot, "tournaments", counting)
+    rows = package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA}).rows
+    assert len(rows) == 2
+    assert len(reads) == 1
