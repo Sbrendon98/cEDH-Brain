@@ -134,3 +134,78 @@ def test_an_adventure_card_keeps_its_top_level_image():
     card = CardData.from_scryfall(data)
     assert card.mana_cost == "{2}{R}"
     assert card.image_uri == "https://example.test/bonecrusher.jpg"
+
+
+def test_a_double_faced_card_reports_front_face_facts_and_all_mana_production():
+    data = json.loads((FIXTURES / "esika-god-of-the-tree.json").read_text())
+    card = CardData.from_scryfall(data)
+    assert card.front_type_line == "Legendary Creature — God"
+    assert card.front_mana_cost == "{1}{G}{G}"
+    assert card.layout == "modal_dfc"
+    assert card.produced_mana == ("B", "G", "R", "U", "W")
+    assert not card.is_land
+
+
+def test_a_land_reports_its_own_production():
+    data = json.loads((FIXTURES / "boseiju-who-endures.json").read_text())
+    card = CardData.from_scryfall(data)
+    assert card.produced_mana == ("G",)
+    assert card.layout == "normal"
+    assert card.front_type_line == "Legendary Land"
+    assert card.front_mana_cost == ""
+    assert card.is_land
+
+
+def test_a_partner_commander_reports_its_scryfall_layout():
+    data = json.loads((FIXTURES / "thrasios-triton-hero.json").read_text())
+    card = CardData.from_scryfall(data)
+    assert card.layout == "normal"
+    assert card.produced_mana == ()
+
+
+def test_a_card_without_produced_mana_reports_an_empty_tuple():
+    data = json.loads((FIXTURES / "folk-hero.json").read_text())
+    card = CardData.from_scryfall(data)
+    assert card.produced_mana == ()
+    assert card.front_type_line == "Legendary Enchantment — Background"
+    assert card.front_mana_cost == "{1}{W}"
+
+
+def front_and_back(front, back):
+    return {
+        "name": f"{front['name']} // {back['name']}",
+        "mana_cost": None,
+        "cmc": 2,
+        "type_line": f"{front['type_line']} // {back['type_line']}",
+        "oracle_text": None,
+        "color_identity": ["U"],
+        "legalities": {"commander": "legal"},
+        "layout": "modal_dfc",
+        "card_faces": [front, back],
+        "image_uris": {"normal": "https://example.test/face.jpg"},
+    }
+
+
+def test_a_land_on_the_back_of_a_modal_card_is_not_a_land():
+    front = {"name": "Jwari Disruption", "mana_cost": "{U}", "type_line": "Instant", "oracle_text": "Counter target spell."}
+    back = {"name": "Jwari Ruins", "mana_cost": "", "type_line": "Land", "oracle_text": "{T}: Add {C}.", "produced_mana": ["C"]}
+    card = CardData.from_scryfall(front_and_back(front, back))
+    assert not card.is_land
+    assert card.front_type_line == "Instant"
+    assert card.front_mana_cost == "{U}"
+    assert "C" in card.produced_mana
+
+
+def test_is_land_follows_the_words_before_the_dash():
+    def card(type_line):
+        return CardData(
+            name="X", mana_cost="", cmc=0, type_line=type_line, oracle_text="",
+            color_identity=(), legalities={}, image_uri=None, produced_mana=(),
+            layout="normal", front_type_line=type_line, front_mana_cost="",
+        )
+
+    assert card("Land").is_land
+    assert card("Legendary Land").is_land
+    assert card("Land — Swamp Forest").is_land
+    assert not card("Artifact Creature").is_land
+    assert not card("Instant").is_land

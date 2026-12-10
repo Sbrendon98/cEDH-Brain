@@ -29,10 +29,20 @@ class CardData:
     color_identity: tuple[str, ...]
     legalities: Mapping[str, str]
     image_uri: str | None
+    produced_mana: tuple[str, ...] = ()
+    layout: str = ""
+    front_type_line: str = ""
+    front_mana_cost: str = ""
+
+    @property
+    def is_land(self) -> bool:
+        """True when the front face's type words before the dash include Land."""
+        front, _, _ = self.front_type_line.partition("—")
+        return "Land" in front.split()
 
     @classmethod
     def from_scryfall(cls, data: dict) -> "CardData":
-        mana_cost, oracle_text, image_uri = _face_fields(data)
+        mana_cost, front_type_line, oracle_text, image_uri = _face_fields(data)
         return cls(
             name=data["name"],
             mana_cost=mana_cost,
@@ -42,7 +52,21 @@ class CardData:
             color_identity=tuple(data.get("color_identity", ())),
             legalities=dict(data.get("legalities", {})),
             image_uri=image_uri,
+            produced_mana=_produced_mana(data),
+            layout=data.get("layout", ""),
+            front_type_line=front_type_line,
+            front_mana_cost=mana_cost,
         )
+
+
+def _produced_mana(data: dict) -> tuple[str, ...]:
+    """Every color any face of the card can produce, card order first."""
+    values: list[str] = []
+    for source in [data, *(data.get("card_faces") or ())]:
+        for color in source.get("produced_mana") or ():
+            if color not in values:
+                values.append(color)
+    return tuple(values)
 
 
 def _image_uri(face: dict | None, data: dict) -> str | None:
@@ -50,14 +74,19 @@ def _image_uri(face: dict | None, data: dict) -> str | None:
     return uris.get("normal")
 
 
-def _face_fields(data: dict) -> tuple[str, str, str | None]:
-    """Cost, oracle text, and image of the front face; faces override the card."""
+def _face_fields(data: dict) -> tuple[str, str, str, str | None]:
+    """Front-face cost and type, all faces' oracle text, and the image."""
     faces = data.get("card_faces") or ()
     if not faces:
-        return data.get("mana_cost") or "", data.get("oracle_text") or "", _image_uri(None, data)
+        return (
+            data.get("mana_cost") or "",
+            data.get("type_line") or "",
+            data.get("oracle_text") or "",
+            _image_uri(None, data),
+        )
     first = faces[0]
     oracle_text = "\n".join(face.get("oracle_text") or "" for face in faces)
-    return first.get("mana_cost") or "", oracle_text, _image_uri(first, data)
+    return first.get("mana_cost") or "", first.get("type_line") or "", oracle_text, _image_uri(first, data)
 
 
 def _cache_path(cache_dir: Path, name: str) -> Path:
