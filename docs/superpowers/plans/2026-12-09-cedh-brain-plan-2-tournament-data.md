@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-09-cedh-brain-design.md` (build-order steps 3 and 6). Changes made during plan 1: `docs/superpowers/plans/2026-12-09-cedh-brain-plan-1-deltas.md`.
 
+Manual commands from plan 2 onward start in the project folder on `master`: `cd /Users/xem/Coding/REA-Project/cEDH`.
+
 ## Measured facts this plan is built on (2026-12-09, live, format `EDH`)
 
 | Fact | Value |
@@ -1213,5 +1215,3 @@ Add a section "Plan 2 live download" to `docs/recon/2026-12-09-source-recon.md` 
 git add docs/recon/2026-12-09-source-recon.md
 git commit -m "Record the one-year tournament download and its check against a saved page."
 ```
-
-Manual commands from plan 2 onward start in the project folder on `master`: `cd /Users/xem/Coding/REA-Project/cEDH`.
