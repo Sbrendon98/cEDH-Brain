@@ -307,7 +307,7 @@ def test_a_staple_is_not_a_defining_card():
 
 @pytest.fixture(scope="module")
 def sample_field():
-    return build_field(Snapshot(SAMPLE), KINNAN)
+    return build_field(Snapshot(SAMPLE), {KINNAN})
 
 
 def test_card_pairs_on_the_real_sample_is_fast(sample_field):
@@ -702,3 +702,17 @@ def test_groups_merge_at_exactly_the_similarity_and_not_below():
     groups = _groups(field_of(entries), frozenset(), 0.5)  # |{a,b} & {a,b,c,d}| / 4 = 0.5
     assert len(groups) == 1
     assert len(_groups(field_of(entries), frozenset(), 0.51)) == 2
+
+
+def test_every_commander_of_a_pair_field_counts_as_a_deck_card_for_a_combo():
+    partner = "Tymna the Weaver"
+    entries = []
+    for i in range(200):
+        cards = {"A", "B"} if i < 100 else {"C"}
+        entries.append(entry(i, cards, i % 6, 5, cut=i % 3 == 0, player=f"p{i}", tid=f"t{i}"))
+    field = dataclasses.replace(field_of(entries), commanders=tuple(sorted((KINNAN, partner))))
+    report = ComboReport(
+        included=(Combo("p", ("A", KINNAN, partner)),), almost_included=(), retrieved_at="2026-12-10T00:00:00Z"
+    )
+    (detail,) = combo_associations(field, report).details
+    assert detail.decks_running == 100  # both commanders are in every deck of the pair's field

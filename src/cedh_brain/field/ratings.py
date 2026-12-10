@@ -278,8 +278,7 @@ def _stat(
 def _wanted(field: CommanderField, cards: Iterable[str] | None, known: Iterable[str]) -> list[str]:
     if cards is None:
         return sorted(known)
-    commander = field.commanders[0] if field.commanders else None
-    return sorted(normalise_cards(cards, commander))
+    return sorted(normalise_cards(cards, field.commanders))
 
 
 def card_stats(

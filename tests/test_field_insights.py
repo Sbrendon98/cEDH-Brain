@@ -28,8 +28,8 @@ def stat(name, play_rate=0.10, shrunk=None, *, low=None, high=None, decks_with=N
     )  # fmt: skip
 
 
-def run(stats, deck, rules=InsightRules(), *, commander=KINNAN):
-    return insights_from_stats({s.name: s for s in stats}, frozenset(deck), commander, rules, RatingRules())
+def run(stats, deck, rules=InsightRules(), *, commanders=frozenset({KINNAN})):
+    return insights_from_stats({s.name: s for s in stats}, frozenset(deck), commanders, rules, RatingRules())
 
 
 def names(group):
@@ -148,6 +148,12 @@ def test_cards_without_a_usable_difference_are_in_no_group_and_are_counted():
 def test_missing_cards_include_lands_but_never_the_commander_or_the_deck():
     stats = [stat("Verdant Catacombs", 0.73), stat(KINNAN, 0.99), stat("In Deck", 0.9, 0.02)]
     result = run(stats, {"In Deck"})
+    assert names(result.popular_missing) == ["Verdant Catacombs"]
+
+
+def test_missing_cards_never_include_either_commander_of_a_pair():
+    stats = [stat("Verdant Catacombs", 0.73), stat(KINNAN, 0.99), stat("Tymna the Weaver", 0.98)]
+    result = run(stats, set(), commanders=frozenset({KINNAN, "Tymna the Weaver"}))
     assert names(result.popular_missing) == ["Verdant Catacombs"]
 
 
@@ -304,6 +310,6 @@ def test_the_gem_threshold_comes_from_the_rules_not_a_literal():
 def test_the_gem_minimum_decks_predicate_fires_on_a_hand_made_stat():
     # the old insights() path could not reach this: card_stats drops a 12-deck card before it is grouped
     twelve = stat("Twelve", 0.10, 0.05, low=0.02, decks_with=12)
-    assert names(insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), KINNAN, InsightRules(), RatingRules()).hidden_gems) == []
-    lenient = insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), KINNAN, InsightRules(), RatingRules(min_decks_with=10))
+    assert names(insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), {KINNAN}, InsightRules(), RatingRules()).hidden_gems) == []
+    lenient = insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), {KINNAN}, InsightRules(), RatingRules(min_decks_with=10))
     assert names(lenient.hidden_gems) == ["Twelve"]

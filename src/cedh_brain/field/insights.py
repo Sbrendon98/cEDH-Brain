@@ -24,7 +24,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass
-from typing import Callable, Iterable, Mapping
+from typing import Callable, Collection, Iterable, Mapping
 
 from cedh_brain.field.field import CommanderField, normalise_cards
 from cedh_brain.field.ratings import NOT_ENOUGH, CardStat, RatingRules, card_stats, points
@@ -167,7 +167,7 @@ def _is_cut(stat: CardStat, rules: InsightRules) -> bool:
 def insights_from_stats(
     stats: Mapping[str, CardStat],
     deck: frozenset[str],
-    commander: str | None,
+    commanders: Collection[str],
     rules: InsightRules = InsightRules(),
     rating_rules: RatingRules = RatingRules(),
 ) -> Insights:
@@ -177,7 +177,7 @@ def insights_from_stats(
     gems = _group(deck_stats, lambda s: _is_gem(s, rules, rating_rules.min_decks_with), _by_difference, rules.limit)
     cutting = _group(deck_stats, lambda s: _is_cut(s, rules), _by_difference_worst_first, rules.limit)
     missing = _group(
-        (stat for name, stat in stats.items() if name not in deck and name != commander),
+        (stat for name, stat in stats.items() if name not in deck and name not in commanders),
         lambda s: s.play_rate >= rules.missing_play_rate,
         lambda s: (-s.play_rate, s.name),
         rules.limit,
@@ -201,12 +201,11 @@ def insights(
     rules: InsightRules = InsightRules(),
     rating_rules: RatingRules = RatingRules(),
 ) -> Insights:
-    """The four groups for a deck (front-face names; basics and the commander are dropped) in a commander's field."""
-    commander = field.commanders[0] if field.commanders else None
-    deck = normalise_cards(deck_cards, commander)
+    """The four groups for a deck (front-face names; basics and the commanders are dropped) in a commander's field."""
+    deck = normalise_cards(deck_cards, field.commanders)
     field_cards = frozenset().union(*(entry.cards for entry in field.entries))
     stats = card_stats(field, deck | field_cards, rating_rules)
-    result = insights_from_stats(stats, deck, commander, rules, rating_rules)
+    result = insights_from_stats(stats, deck, field.commanders, rules, rating_rules)
     if not field.entries:
         return dataclasses.replace(result, note="no field data: the field has no decks")
     return result

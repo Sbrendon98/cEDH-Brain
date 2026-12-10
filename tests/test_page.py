@@ -166,3 +166,50 @@ def test_the_server_can_be_limited_to_the_last_days(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+THRASIOS = "Thrasios, Triton Hero"
+TYMNA = "Tymna the Weaver"
+
+
+def test_commander_data_accepts_a_pair_label(tmp_path):
+    path = tmp_path / "s.jsonl.gz"
+    snapshot = Snapshot(path)
+    pair = Standing("p", "p", 2, 1, 1, (THRASIOS, TYMNA), (("Forest", "0c", 98),))
+    snapshot.merge([Tournament("t1", "Cup", 1_700_000_000, 0, (pair,), frozenset())])
+    snapshot.save()
+    data = commander_data(Snapshot(path), f"{THRASIOS} / {TYMNA}")
+    assert data["commander"] == f"{THRASIOS} / {TYMNA}"
+    assert data["entries"] == 1 and data["complete decks"] == 1
+
+
+def test_rates_scores_and_expected_cuts_are_rounded_to_one_decimal(tmp_path):
+    # three Kinnan entries in a seven-player tournament with a cut of four: 3 * 4 / 7 = 1.714 expected cuts
+    standings = (
+        Standing("p0", "p0", 1, 0, 2, (KINNAN,), None),
+        Standing("p1", "p1", 1, 0, 2, (KINNAN,), None),
+        Standing("p2", "p2", 1, 0, 2, (KINNAN,), None),
+    ) + tuple(Standing(f"o{i}", f"o{i}", 0, 0, 0, ("Tymna the Weaver",), None) for i in range(4))
+    path = tmp_path / "s.jsonl.gz"
+    snapshot = Snapshot(path)
+    snapshot.merge([Tournament("t1", "Cup", 1_700_000_000, 4, standings, frozenset({"p0"}))])
+    data = commander_data(snapshot, KINNAN)
+    assert data["win rate"] == 33.3
+    assert data["expected top cuts"] == 1.7
+    assert data["conversion score"] == 58.3  # 100 * 1 cut / 1.714
+
+
+def test_the_selection_gap_counts_only_tournaments_with_a_known_cut(tmp_path):
+    def entries(prefix, count):
+        return tuple(Standing(f"{prefix}{i}", f"{prefix}{i}", 1, 0, 1, (KINNAN,), (("Forest", "0c", 99),)) for i in range(count))
+
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge(
+        [
+            Tournament("known", "A", 1_700_000_000, 4, entries("k", 30), frozenset({"k0"})),
+            Tournament("nocut", "B", 1_700_000_100, 0, entries("n", 7), frozenset()),
+            Tournament("unreported", "C", 1_700_000_200, 4, entries("u", 5), frozenset(), cut_known=False),
+        ]
+    )
+    gap = summary_data(snapshot)["selection gap"]
+    assert gap["all entries"] == 30 and gap["covered entries"] == 30

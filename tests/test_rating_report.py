@@ -22,9 +22,13 @@ from tests.test_deck_report import TEXT, small_store
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE = FIXTURES / "field" / "kinnan-sample.jsonl.gz"
+PAIRS = FIXTURES / "field" / "pairs-sample.jsonl.gz"
 COMBOS = FIXTURES / "spellbook" / "find-my-combos-kinnan-pool.json"
 NOW = 1_800_000_000
 RATED_TEXT = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n1 Mana Vault\n1 Sol Ring\n2 Forest\n1 Island\n"
+PAIR_TEXT = (
+    "// Commander\n1 Thrasios, Triton Hero\n1 Tymna the Weaver\n// Main\n1 Sol Ring\n1 Mana Vault\n2 Forest\n"
+)
 
 
 def combo_fetch(url, headers, body=None):
@@ -57,6 +61,16 @@ def test_the_four_sections_come_in_order_with_their_bases(tmp_paths):
     assert any("window:" in line and "days" in line for line in field_lines)
     ratings = "\n".join(sections[1][2])
     assert "top-cut " in ratings
+
+
+def test_a_pair_deck_report_names_both_commanders_and_uses_only_the_pair_field(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths)
+    assert report.commander == "Thrasios, Triton Hero / Tymna the Weaver"
+    assert report.field.commanders == ("Thrasios, Triton Hero", "Tymna the Weaver")
+    assert len(report.field) == 22
+    lines = report.sections()[0][2]
+    assert any(line.startswith("commander: Thrasios, Triton Hero / Tymna the Weaver") for line in lines)
+    assert any(line.startswith("decks: 22 (exact)") for line in lines)
 
 
 def test_the_rule_texts_and_credits_are_shown(tmp_paths):

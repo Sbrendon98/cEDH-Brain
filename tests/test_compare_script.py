@@ -91,3 +91,44 @@ def test_compare_can_look_at_the_last_days_only(tmp_path):
     assert "window: last 30 days" in text
     assert "entries: 1 (" in text
     assert "win rate: 100.0% (3 games" in text
+
+
+THRASIOS = "Thrasios, Triton Hero"
+TYMNA = "Tymna the Weaver"
+
+
+def pair_tournament(tid, started_at, size):
+    standings = tuple(
+        Standing(f"p{i}", f"p{i}", 1, 0, 0, (THRASIOS, TYMNA), (("Forest", "0c", 98),)) for i in range(size)
+    )
+    return Tournament(tid, tid, started_at, 0, standings, frozenset())
+
+
+def test_compare_accepts_a_pair_label(tmp_path):
+    path = saved(tmp_path, [pair_tournament("big", 1_700_000_100, 30)])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(path, f"{THRASIOS} / {TYMNA}")
+    text = out.getvalue()
+    assert "entries: 30 (" in text
+    assert f"{THRASIOS} / {TYMNA}" in text
+
+
+def test_compare_accepts_an_iterable_of_names(tmp_path):
+    path = saved(tmp_path, [pair_tournament("big", 1_700_000_000, 30)])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(path, (THRASIOS, TYMNA))
+    assert "entries: 30 (" in out.getvalue()
+
+
+def test_compare_does_not_count_a_deck_that_shares_only_one_commander(tmp_path):
+    standings = (
+        Standing("solo", "solo", 1, 0, 0, (THRASIOS,), (("Forest", "0c", 99),)),
+        Standing("pair", "pair", 1, 0, 0, (THRASIOS, TYMNA), (("Forest", "0c", 98),)),
+    )
+    path = saved(tmp_path, [Tournament("t1", "Cup", 1_700_000_000, 0, standings, frozenset())])
+    out = io.StringIO()
+    with redirect_stdout(out):
+        topdeck_compare.report(path, f"{THRASIOS} / {TYMNA}")
+    assert "entries: 1 (" in out.getvalue()

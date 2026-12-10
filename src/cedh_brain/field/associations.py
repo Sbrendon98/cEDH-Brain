@@ -320,12 +320,9 @@ def combo_associations(
     """Run each combo's win rate and top-cut difference through the guard; skip combos with too few decks."""
     if not field:
         return _empty_combo_family()
-    commander = field.commanders[0] if field.commanders else None
     keys = [cluster_key(index, entry) for index, entry in enumerate(field.entries)]
-    decks = [
-        {front_face(card) for card in entry.cards} | ({commander} if commander else set())
-        for entry in field.entries
-    ]
+    commanders = set(field.commanders)
+    decks = [{front_face(card) for card in entry.cards} | commanders for entry in field.entries]
     halves = _halves(field)
     buckets: dict[str, tuple[list, list]] = {"win": ([], []), "cut": ([], [])}
     details, skipped = _combo_details(field, combos, min_with, min_without, keys, decks, halves, buckets)

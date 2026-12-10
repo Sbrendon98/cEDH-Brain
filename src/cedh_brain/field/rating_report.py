@@ -1,6 +1,7 @@
 """One labelled report of a deck's card ratings, insight groups and its commander's field associations.
 
-The field is the deck's commander over ``since_days`` before the newest saved tournament. Ratings and insights come
+The field is the deck's commander, the set of its commanders' names, over ``since_days`` before the newest saved
+tournament. Ratings and insights come
 from ``ratings`` and ``insights``; associations from ``associations`` (card pairs, combos, builds), each family with
 the counts of tests run, passed and confirmed. Every number is labelled exact (counts of saved records) or estimate
 (modelled, shrunk or tested). A failed combo request is reported and the rest of the report still prints; only the
@@ -16,6 +17,7 @@ from pathlib import Path
 from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import UnexpectedComboResponse
+from cedh_brain.commanders import commander_label, commander_names
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.associations import Build, builds, card_pairs, combo_associations, staple_cards
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
@@ -26,7 +28,7 @@ from cedh_brain.field.safeguards import FamilyResult
 from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import legality_warnings
-from cedh_brain.snapshot import Snapshot, front_face
+from cedh_brain.snapshot import Snapshot
 
 TOP_DECK_CREDIT = "Data provided by TopDeck.gg"
 COMBO_CREDIT = "Combos from Commander Spellbook"
@@ -155,7 +157,7 @@ class RatingReport:
         return lines
 
     def _combo_lines(self) -> list[str]:
-        deck = set(self.deck_cards) | {self.commander}
+        deck = set(self.deck_cards) | set(self.field.commanders)
         known = {detail.combo_id: detail for detail in self.combos.details}
         lines = []
         for finding in self.combos.findings:
@@ -316,7 +318,7 @@ def _combo_family_dict(report: RatingReport) -> dict | None:
         return None
     base = _family_dict(report.combos)
     known = {detail.combo_id: detail for detail in report.combos.details}
-    deck = set(report.deck_cards) | {report.commander}
+    deck = set(report.deck_cards) | set(report.field.commanders)
     findings = []
     for finding in report.combos.findings:
         detail = known.get(finding.label.split(": ")[1])
@@ -467,9 +469,9 @@ def rating_report(
     deck = load_deck(source, fetch)
     if not deck.commanders:
         raise _no_commander()
-    commander = front_face(deck.commanders[0].name)
-    field = build_field(snapshot, commander, since_days=since_days)
-    normalised = normalise_cards((entry.name for entry in deck.cards), commander)
+    commanders = commander_names(entry.name for entry in deck.commanders)
+    field = build_field(snapshot, commanders, since_days=since_days)
+    normalised = normalise_cards((entry.name for entry in deck.cards), commanders)
     stats = card_stats(field, normalised) if field else {}
     groups = insights(field, normalised)
     pairs: FamilyResult | None = None
@@ -494,7 +496,7 @@ def rating_report(
         credits.append(COMBO_CREDIT)
     credits.append(CARD_CREDIT)
     return RatingReport(
-        commander=commander,
+        commander=commander_label(commanders),
         field=field,
         since_days=since_days,
         deck_cards=tuple(sorted(normalised)),

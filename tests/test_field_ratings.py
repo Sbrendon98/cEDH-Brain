@@ -276,7 +276,7 @@ def test_an_empty_field_gives_no_stats_and_requested_cards_have_none():
 
 @pytest.fixture(scope="module")
 def sample_field():
-    return build_field(Snapshot(SAMPLE), KINNAN)
+    return build_field(Snapshot(SAMPLE), {KINNAN})
 
 
 def test_sample_runs_fast_with_plausible_numbers(sample_field):
@@ -446,3 +446,8 @@ def test_an_absent_card_has_zero_decks_and_zero_games():
     field = field_of([entry(0, {"A"}, 2, 5, player="p0"), entry(1, {"A"}, 3, 5, player="p1")])
     missing = card_stats(field, ["Nowhere"])["Nowhere"]
     assert (missing.decks_with, missing.games_with, missing.games_without) == (0, 0, 10)
+
+
+def test_asking_for_cards_drops_every_commander_of_a_pair_field():
+    field = dataclasses.replace(field_of([entry(0, {"A"}, 2, 5, player="p0")]), commanders=(KINNAN, "Tymna the Weaver"))
+    assert set(card_stats(field, [KINNAN, "Tymna the Weaver", "A"])) == {"A"}

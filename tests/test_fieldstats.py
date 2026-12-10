@@ -1,3 +1,5 @@
+import pytest
+
 from cedh_brain.fieldstats import (
     EntryStats,
     commander_entries,
@@ -64,15 +66,15 @@ def test_commander_entries_and_meta_share_from_a_snapshot(tmp_path):
     with_card = Standing("b", "b", 0, 0, 0, (KINNAN,), (("Forest", "0c", 98), ("Sol Ring", "id", 1)))
     no_deck = Standing("c", "c", 0, 0, 0, (KINNAN,), None)
     snapshot.merge([tournament("t1", [full, with_card, no_deck, standing("d", OTHER)])])
-    assert len(commander_entries(snapshot, KINNAN)) == 3
-    assert meta_share(snapshot, KINNAN) == 0.75
+    assert len(commander_entries(snapshot, {KINNAN})) == 3
+    assert meta_share(snapshot, {KINNAN}) == 0.75
 
 
 def test_a_commander_nobody_ran_has_no_entries(tmp_path):
     snapshot = Snapshot(tmp_path / "s.jsonl.gz")
-    assert commander_entries(snapshot, KINNAN) == []
+    assert commander_entries(snapshot, {KINNAN}) == []
     assert entry_stats([]) is None
-    assert meta_share(snapshot, KINNAN) == 0.0
+    assert meta_share(snapshot, {KINNAN}) == 0.0
 
 
 def test_reliability_needs_30_entries():
@@ -115,7 +117,7 @@ def test_a_cut_that_was_not_reported_is_unknown_not_a_miss(tmp_path):
     snapshot = Snapshot(tmp_path / "s.jsonl.gz")
     unreported = Tournament("t1", "Cup", 1_700_000_000, 4, (standing("a", KINNAN),), frozenset(), cut_known=False)
     snapshot.merge([unreported])
-    stats = entry_stats(commander_entries(snapshot, KINNAN))
+    stats = entry_stats(commander_entries(snapshot, {KINNAN}))
     assert stats.expected_top_cuts == 0.0
     assert stats.top_cuts == 0
     assert stats.cut_unknown == 1
@@ -165,7 +167,7 @@ def test_meta_share_divides_by_entries_with_a_deck(tmp_path):
     snapshot = Snapshot(tmp_path / "s.jsonl.gz")
     deckless = Standing("b", "b", 0, 0, 0, (), None)
     snapshot.merge([tournament("t1", [standing("a", KINNAN), deckless])])
-    assert meta_share(snapshot, KINNAN) == 1.0
+    assert meta_share(snapshot, {KINNAN}) == 1.0
     assert len(deck_entries(snapshot)) == 1
 
 
@@ -210,3 +212,32 @@ def test_a_record_with_any_unknown_part_adds_no_games():
     ]
     stats = entry_stats(pairs)
     assert (stats.wins, stats.draws, stats.losses) == (2, 1, 1)
+
+
+def test_commander_entries_match_the_exact_set_not_any_deck_sharing_a_name(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    pair = Standing("p", "p", 0, 0, 0, (KINNAN, OTHER), (("Forest", "0c", 98),))
+    snapshot.merge(
+        [
+            tournament("t1", [pair, standing("a", KINNAN), standing("b", OTHER)]),
+        ]
+    )
+    assert [standing_.player_id for _, standing_ in commander_entries(snapshot, {KINNAN, OTHER})] == ["p"]
+    assert [standing_.player_id for _, standing_ in commander_entries(snapshot, {KINNAN})] == ["a"]
+    assert [standing_.player_id for _, standing_ in commander_entries(snapshot, {OTHER})] == ["b"]
+
+
+def test_commander_entries_and_meta_share_refuse_a_bare_string(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    with pytest.raises(TypeError, match="set of names"):
+        commander_entries(snapshot, KINNAN)
+    with pytest.raises(TypeError, match="set of names"):
+        meta_share(snapshot, KINNAN)
+
+
+def test_meta_share_counts_only_the_exact_set(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    pair = Standing("p", "p", 0, 0, 0, (KINNAN, OTHER), (("Forest", "0c", 98),))
+    snapshot.merge([tournament("t1", [pair, standing("a", KINNAN)])])
+    assert meta_share(snapshot, {KINNAN, OTHER}) == 0.5
+    assert meta_share(snapshot, {KINNAN}) == 0.5
