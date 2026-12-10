@@ -771,11 +771,24 @@ def test_two_partner_commanders_pair():
     assert "pairing" not in kinds(warnings)
 
 
-def test_a_commander_and_a_background_pair():
+def test_a_commander_and_a_background_pair_with_no_commander_warning():
     a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Choose a background")
     background = card("Folk Hero", ("G",), "Enchantment — Background", "Background")
     warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Folk Hero", background))), SavedCards({"Commander A": a, "Folk Hero": background}))
-    assert "pairing" not in kinds(warnings)
+    assert [kind for kind in kinds(warnings) if kind in ("commander", "pairing")] == []
+
+
+def test_a_background_cannot_command_alone():
+    background = card("Folk Hero", ("G",), "Enchantment — Background", "Background")
+    warnings = legality_warnings(deck([], commanders=(("Folk Hero", background),)), SavedCards({"Folk Hero": background}))
+    assert "commander" in kinds(warnings)
+
+
+def test_a_named_partner_needs_its_named_partner():
+    a = card("Commander A", ("G",), "Legendary Creature — Human Warrior", "Partner with Commander B")
+    c = card("Commander C", ("U",), "Legendary Creature — Human Wizard", "Partner")
+    warnings = legality_warnings(deck([], commanders=(("Commander A", a), ("Commander C", c))), SavedCards({"Commander A": a, "Commander C": c}))
+    assert "pairing" in kinds(warnings)
 
 
 def test_a_total_other_than_100_is_warned_with_the_count():
@@ -831,18 +844,32 @@ def _has_line_starting_with(card: CardData, keyword: str) -> bool:
 
 
 def is_commander(card: CardData) -> bool:
-    return "Legendary" in card.type_line and "Creature" in card.type_line
+    """A legendary creature, or a background played as a second commander."""
+    if "Legendary" in card.type_line and "Creature" in card.type_line:
+        return True
+    return "Background" in card.type_line
+
+
+def _has_keyword_line(card: CardData, keyword: str) -> bool:
+    return re.search(rf"(?m)^{re.escape(keyword)}$", card.oracle_text) is not None
+
+
+def _names_partner(card: CardData, other_name: str) -> bool:
+    """True when the card reads 'Partner with <other_name>'."""
+    match = re.search(r"(?m)^Partner with (.+?)(?: \(.*\))?$", card.oracle_text)
+    return match is not None and match.group(1).strip().lower() == other_name.lower()
 
 
 def _can_pair(first: CardData, second: CardData) -> bool:
-    for keyword in _PAIRING_KEYWORDS:
-        if _has_line_starting_with(first, keyword) and _has_line_starting_with(second, keyword):
-            return True
     first_is_background = "Background" in first.type_line
     second_is_background = "Background" in second.type_line
-    return (first_is_background and _has_line_starting_with(second, "Choose a background")) or (
-        second_is_background and _has_line_starting_with(first, "Choose a background")
-    )
+    if first_is_background or second_is_background:
+        other = second if first_is_background else first
+        return _has_line_starting_with(other, "Choose a background")
+    for keyword in _PAIRING_KEYWORDS:
+        if _has_keyword_line(first, keyword) and _has_keyword_line(second, keyword):
+            return True
+    return _names_partner(first, second.name) or _names_partner(second, first.name)
 
 
 def _card_warnings(entry, card: CardData | None, commander_colors: frozenset[str]) -> list[LegalityWarning]:
@@ -870,6 +897,7 @@ def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
     for entry in deck.all_entries():
         card = known[entry.name]
         if card is not None and counts[entry.name] > 1 and (allowed := allowed_copies(card)) is not None and counts[entry.name] > allowed:
+            warnings.append(LegalityWarning("copies", entry.name, "More copies than the card allows."))
     warnings.extend(_commander_warnings(deck, known))
     total = deck.card_count()
     if total != COMMANDER_COUNT:
@@ -885,6 +913,10 @@ def _commander_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[L
             warnings.append(LegalityWarning("commander", entry.name, "A commander must be a legendary creature."))
     if len(deck.commanders) > 2:
         warnings.append(LegalityWarning("pairing", "", "More than two commanders."))
+    if len(deck.commanders) == 1:
+        only = known[deck.commanders[0].name]
+        if only is not None and "Background" in only.type_line:
+            warnings.append(LegalityWarning("commander", only.name, "A background is played only with a commander that says 'Choose a background'."))
     if len(deck.commanders) == 2 and all(known[e.name] for e in deck.commanders):
         first, second = (known[e.name] for e in deck.commanders)
         if not _can_pair(first, second):
@@ -895,7 +927,7 @@ def _commander_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[L
 - [ ] **Step 4: Run tests to verify they pass**
 
 Run: `uv run --with pytest pytest tests/test_legality.py`
-Expected: PASS, `13 passed`
+Expected: PASS, `15 passed`
 
 - [ ] **Step 5: Commit**
 
@@ -1035,7 +1067,7 @@ Expected: PASS, `5 passed`
 - [ ] **Step 5: Run the whole suite**
 
 Run: `uv run --with pytest pytest`
-Expected: PASS, `37 passed`
+Expected: PASS, `39 passed`
 
 - [ ] **Step 6: Commit**
 
