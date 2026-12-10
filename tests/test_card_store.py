@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from cedh_brain.cards.store import CardData, CardStore
+from tests.helpers import card
 
 
 def scryfall_card(name="Sol Ring", identity=("C",), legalities=None):
@@ -209,3 +210,20 @@ def test_is_land_follows_the_words_before_the_dash():
     assert card("Land — Swamp Forest").is_land
     assert not card("Artifact Creature").is_land
     assert not card("Instant").is_land
+
+
+@pytest.mark.parametrize(
+    "layout, type_line, front, expected",
+    [
+        ("modal_dfc", "Sorcery // Land", "Sorcery", True),
+        ("modal_dfc", "Sorcery // Land — Forest", "Sorcery", True),
+        ("modal_dfc", "Sorcery // Instant", "Sorcery", False),
+        ("modal_dfc", "Land // Sorcery", "Land", False),
+        ("transform", "Creature — Human // Land", "Creature — Human", False),
+        ("normal", "Artifact", "Artifact", False),
+    ],
+)
+def test_back_is_land_only_for_a_modal_card_whose_back_face_is_a_land(layout, type_line, front, expected):
+    data = card("X", type_line=type_line, front_type_line=front, layout=layout)
+
+    assert data.back_is_land is expected

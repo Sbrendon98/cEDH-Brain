@@ -463,3 +463,30 @@ def test_the_summary_states_its_limits():
         "recognise are not categorised; counts show the cards behind them so a "
         "miss can be seen."
     )
+
+
+def test_a_modal_card_with_a_land_back_is_not_ramp_by_produced_mana():
+    modal = card(
+        "Spell // Land",
+        mana_cost="{2}{G}",
+        type_line="Sorcery // Land",
+        layout="modal_dfc",
+        front_type_line="Sorcery",
+        produced_mana=("G",),
+    )
+
+    assert "ramp" not in categories(modal)
+
+
+def test_a_modal_card_with_a_land_back_is_still_ramp_when_its_front_text_adds_mana():
+    modal = card(
+        "Rock // Land",
+        mana_cost="{2}",
+        type_line="Artifact // Land",
+        oracle_text="{T}: Add {C}.",
+        layout="modal_dfc",
+        front_type_line="Artifact",
+        produced_mana=("C",),
+    )
+
+    assert categories(modal) == ("ramp",)

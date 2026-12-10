@@ -144,7 +144,7 @@ def test_combo_with_a_card_missing_from_the_deck_is_skipped():
     assert speed.fastest != "129-1247-4474"
     assert speed.included_count == 15
     assert speed.two_card_count == 8
-    assert "1 included combo skipped because a card is not in the deck" in speed.reasons
+    assert "1 included combo skipped because a card is not in the deck or has no card data" in speed.reasons
 
 
 def test_two_card_count_trusts_the_cards_not_the_report():
@@ -163,7 +163,7 @@ def test_a_card_without_scryfall_data_skips_the_combo_but_still_counts_as_presen
     assert speed.two_card_count == 1
     assert speed.fastest is None
     assert speed.cheapest_value is None
-    assert "2 included combos skipped because a card is not in the deck" in speed.reasons
+    assert "2 included combos skipped because a card is not in the deck or has no card data" in speed.reasons
 
 
 def test_lands_in_a_combo_count_zero():
@@ -241,6 +241,17 @@ def test_known_average_has_no_unknown_average_reason():
     assert not any("unknown" in reason for reason in style.reasons)
 
 
+def test_unknown_average_caveat_only_appears_when_it_could_have_changed_the_label():
+    only_average_missing = dict(two_card_combos=3, fast_mana=6, average_mana_value=None)
+    caveat = "average mana value unknown, so the fast combo rule cannot be met"
+
+    assert caveat in play_style(facts(**only_average_missing)).reasons
+    assert caveat in play_style(facts(**only_average_missing, interaction=8)).reasons
+    assert caveat not in play_style(facts(average_mana_value=None)).reasons
+    assert caveat not in play_style(facts(average_mana_value=None, two_card_combos=3, fast_mana=5)).reasons
+    assert caveat not in play_style(facts(average_mana_value=None, two_card_combos=2, fast_mana=6)).reasons
+
+
 def test_combo_with_backup_needs_one_combo_and_eight_interaction():
     style = play_style(facts(two_card_combos=1, interaction=8))
 
@@ -312,8 +323,15 @@ def test_low_confidence_says_how_few_cards_were_known():
 def test_rule_text_shows_every_row_and_the_rule_of_thumb_sentence():
     for label in ("fast combo", "combo with backup", "control", "midrange"):
         assert label in PLAY_STYLE_RULES
-    assert "thresholds are this tool's rule of thumb, not an official definition" in PLAY_STYLE_RULES
-    assert "3 or more" in PLAY_STYLE_RULES and "12 or more" in PLAY_STYLE_RULES
+    assert "Thresholds are this tool's rule of thumb, not an official definition." in PLAY_STYLE_RULES
+    for phrase in (
+        "3 or more two-card",
+        "6 or more fast-mana",
+        "2.0 or less",
+        "8 or more interaction",
+        "12 or more interaction",
+    ):
+        assert phrase in PLAY_STYLE_RULES
 
 
 def test_results_are_frozen_estimates():
@@ -423,3 +441,95 @@ def test_unknown_average_mana_value_is_kept_as_none():
     assert result.average_mana_value is None
     assert result.nonland_count == 0
     assert result.land_count == 1
+
+
+# --- double-faced names, modal land backs, distinct pairs --------------------
+
+ESIKA_FULL = "Esika, God of the Tree // The Prismatic Bridge"
+ESIKA_FRONT = "Esika, God of the Tree"
+
+
+def esika_deck(entry_name: str):
+    esika = card(
+        entry_name,
+        mana_cost="{1}{G}",
+        type_line="Legendary Creature — God // Legendary Enchantment",
+        layout="transform",
+        front_type_line="Legendary Creature — God",
+        front_mana_cost="{1}{G}",
+    )
+    other = card("Other", mana_cost="{1}", type_line="Artifact")
+    return resolved_deck(
+        cards=(resolved_card(entry_name, data=esika), resolved_card("Other", data=other))
+    )
+
+
+@pytest.mark.parametrize(
+    "entry_name, combo_name",
+    [(ESIKA_FULL, ESIKA_FRONT), (ESIKA_FRONT, ESIKA_FULL), (ESIKA_FULL, ESIKA_FULL)],
+)
+def test_double_faced_names_match_by_front_face_in_either_direction(entry_name, combo_name):
+    deck = esika_deck(entry_name)
+    report = report_of(combo_of("dfc", combo_name, "Other"))
+
+    speed = combo_speed(report, deck)
+    result = profile_facts(deck, tag_summary(deck), report, composition(deck))
+
+    assert (speed.fastest, speed.cheapest_value, speed.two_card_count) == ("dfc", 3, 1)
+    assert result.two_card_combos == 1
+
+
+def test_a_commander_with_a_double_faced_name_matches_too():
+    commander = resolved_card(ESIKA_FULL, data=card(ESIKA_FULL, mana_cost="{1}{G}", type_line="Creature"))
+    other = resolved_card("Other", data=card("Other", mana_cost="{1}"))
+    deck = resolved_deck(commanders=(commander,), cards=(other,))
+
+    speed = combo_speed(report_of(combo_of("dfc", ESIKA_FRONT, "Other")), deck)
+
+    assert (speed.fastest, speed.cheapest_value) == ("dfc", 3)
+
+
+def test_two_included_combos_with_the_same_two_cards_count_once():
+    deck = esika_deck(ESIKA_FULL)
+    report = report_of(
+        combo_of("one", ESIKA_FRONT, "Other"),
+        combo_of("two", "Other", ESIKA_FULL),
+        combo_of("three", "Other", ESIKA_FRONT, ESIKA_FRONT),
+    )
+
+    assert profile_facts(deck, tag_summary(deck), report, composition(deck)).two_card_combos == 1
+    assert combo_speed(report, deck).two_card_count == 1
+
+
+def test_kinnan_fixture_still_has_eight_distinct_two_card_pairs():
+    deck = kinnan_deck()
+
+    result = profile_facts(deck, tag_summary(deck), kinnan_report(), composition(deck))
+
+    assert result.two_card_combos == 8
+
+
+def test_modal_spell_with_a_land_back_is_not_fast_mana_even_with_produced_mana():
+    def modal(name, type_line, front):
+        return resolved_card(
+            name,
+            data=card(
+                name,
+                mana_cost="{1}{G}",
+                type_line=type_line,
+                layout="modal_dfc",
+                front_type_line=front,
+                produced_mana=("G",),
+            ),
+        )
+
+    deck = resolved_deck(
+        cards=(
+            modal("Spell // Land", "Sorcery // Land", "Sorcery"),
+            modal("Creature // Spell", "Creature // Sorcery", "Creature"),
+        )
+    )
+
+    result = profile_facts(deck, tag_summary(deck), report_of(), composition(deck))
+
+    assert result.fast_mana == 1

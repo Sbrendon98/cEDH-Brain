@@ -95,13 +95,8 @@ def keepable_chance(
     return ways / total
 
 
-def _back_is_land(data: CardData) -> bool:
-    _, _, back = data.type_line.partition(" // ")
-    return data.layout == "modal_dfc" and "Land" in back.partition("—")[0].split()
-
-
 def _produces_from_hand(data: CardData) -> bool:
-    return bool(data.produced_mana) and not _back_is_land(data)
+    return bool(data.produced_mana) and not data.back_is_land
 
 
 def _add_colors(counts: dict[str, int], colors: tuple[str, ...], quantity: int) -> None:

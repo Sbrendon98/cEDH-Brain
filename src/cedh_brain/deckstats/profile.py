@@ -8,6 +8,7 @@ from cedh_brain.cards.resolve import ResolvedDeck
 from cedh_brain.combos import Combo, ComboReport
 from cedh_brain.deckstats.composition import Composition, mana_value
 from cedh_brain.deckstats.tags import COUNTERSPELL, DRAW, RAMP, REMOVAL, TagSummary
+from cedh_brain.snapshot import front_face
 
 ESTIMATE = "estimate"
 LOW_CONFIDENCE_BELOW = 20
@@ -30,19 +31,22 @@ SPEED_ASSUMPTION = (
 )
 PLAY_STYLE_RULES = (
     "Play style, first matching row wins:\n"
-    "- fast combo: 3 or more two-card combos, 6 or more fast-mana cards "
-    "(mana value 0 to 2 with produced mana) and an average mana value of 2.0 or less\n"
-    "- combo with backup: 1 or more two-card combos and 8 or more interaction cards "
-    "(counterspells plus removal)\n"
-    "- control: 12 or more interaction cards and no two-card combos\n"
-    "- midrange: none of the above\n"
-    "These thresholds are working numbers: thresholds are this tool's rule of thumb, "
-    "not an official definition."
+    f"- {FAST_COMBO}: {FAST_COMBO_MIN_COMBOS} or more two-card combos, "
+    f"{FAST_COMBO_MIN_FAST_MANA} or more fast-mana cards "
+    f"(mana value 0 to {FAST_MANA_MAX_VALUE} with produced mana) and an average mana value "
+    f"of {FAST_COMBO_MAX_AVERAGE} or less\n"
+    f"- {COMBO_WITH_BACKUP}: {BACKUP_MIN_COMBOS} or more two-card combos and "
+    f"{BACKUP_MIN_INTERACTION} or more interaction cards (counterspells plus removal)\n"
+    f"- {CONTROL}: {CONTROL_MIN_INTERACTION} or more interaction cards and no two-card combos\n"
+    f"- {MIDRANGE}: none of the above\n"
+    "Thresholds are this tool's rule of thumb, not an official definition."
 )
 
 
 @dataclass(frozen=True)
 class ProfileFacts:
+    """Measured deck counts; two_card_combos depends on a Commander Spellbook report."""
+
     fast_mana: int
     ramp: int
     draw: int
@@ -79,16 +83,14 @@ def _plural(count: int, noun: str) -> str:
 
 
 def _deck_names(deck: ResolvedDeck) -> frozenset[str]:
-    return frozenset(resolved.entry.name for resolved in deck.commanders + deck.cards)
+    return frozenset(front_face(resolved.entry.name) for resolved in deck.commanders + deck.cards)
 
 
 def _two_card_count(report: ComboReport, deck: ResolvedDeck) -> int:
+    """Distinct pairs of cards, by front face, that both sit in the deck."""
     present = _deck_names(deck)
-    return sum(
-        1
-        for combo in report.included
-        if len(combo.cards) == 2 and all(name in present for name in combo.cards)
-    )
+    pairs = {frozenset(front_face(name) for name in combo.cards) for combo in report.included}
+    return sum(1 for pair in pairs if len(pair) == 2 and pair <= present)
 
 
 def _values_by_name(deck: ResolvedDeck) -> dict[str, int]:
@@ -96,14 +98,15 @@ def _values_by_name(deck: ResolvedDeck) -> dict[str, int]:
     for resolved in deck.commanders + deck.cards:
         data = resolved.data
         if data is not None:
-            values[resolved.entry.name] = mana_value(data.front_mana_cost)
+            values[front_face(resolved.entry.name)] = mana_value(data.front_mana_cost)
     return values
 
 
 def _combo_value(combo: Combo, values: dict[str, int]) -> int | None:
-    if any(name not in values for name in combo.cards):
+    names = [front_face(name) for name in combo.cards]
+    if any(name not in values for name in names):
         return None
-    return sum(values[name] for name in combo.cards)
+    return sum(values[name] for name in names)
 
 
 def _speed_reasons(
@@ -114,7 +117,7 @@ def _speed_reasons(
     reasons = [SPEED_ASSUMPTION, f"{included} included combos, {two_card} with two cards"]
     if skipped:
         reasons.append(
-            f"{_plural(skipped, 'included combo')} skipped because a card is not in the deck"
+            f"{_plural(skipped, 'included combo')} skipped because a card is not in the deck or has no card data"
         )
     if best is not None:
         reasons.append(f"cheapest is {best[0]} at total mana value {best[1]}")
@@ -157,9 +160,9 @@ def _fast_combo_rows(facts: ProfileFacts) -> tuple[str, ...] | None:
     ):
         return None
     return (
-        f"{_plural(facts.two_card_combos, 'two-card combo')} (rule: 3 or more)",
-        f"{_plural(facts.fast_mana, 'fast-mana card')} (rule: 6 or more)",
-        f"average mana value {average:.2f} (rule: 2.0 or less)",
+        f"{_plural(facts.two_card_combos, 'two-card combo')} (rule: {FAST_COMBO_MIN_COMBOS} or more)",
+        f"{_plural(facts.fast_mana, 'fast-mana card')} (rule: {FAST_COMBO_MIN_FAST_MANA} or more)",
+        f"average mana value {average:.2f} (rule: {FAST_COMBO_MAX_AVERAGE} or less)",
     )
 
 
@@ -167,8 +170,8 @@ def _backup_rows(facts: ProfileFacts) -> tuple[str, ...] | None:
     if facts.two_card_combos < BACKUP_MIN_COMBOS or facts.interaction < BACKUP_MIN_INTERACTION:
         return None
     return (
-        f"{_plural(facts.two_card_combos, 'two-card combo')} (rule: 1 or more)",
-        f"{_plural(facts.interaction, 'interaction card')} (rule: 8 or more)",
+        f"{_plural(facts.two_card_combos, 'two-card combo')} (rule: {BACKUP_MIN_COMBOS} or more)",
+        f"{_plural(facts.interaction, 'interaction card')} (rule: {BACKUP_MIN_INTERACTION} or more)",
     )
 
 
@@ -176,7 +179,7 @@ def _control_rows(facts: ProfileFacts) -> tuple[str, ...] | None:
     if facts.interaction < CONTROL_MIN_INTERACTION or facts.two_card_combos != 0:
         return None
     return (
-        f"{_plural(facts.interaction, 'interaction card')} (rule: 12 or more)",
+        f"{_plural(facts.interaction, 'interaction card')} (rule: {CONTROL_MIN_INTERACTION} or more)",
         f"{_plural(facts.two_card_combos, 'two-card combo')} (rule: none)",
     )
 
@@ -197,9 +200,16 @@ _ROWS: tuple[tuple[str, Callable[[ProfileFacts], tuple[str, ...] | None]], ...] 
 )
 
 
+def _fast_combo_needs_only_the_average(facts: ProfileFacts) -> bool:
+    return (
+        facts.two_card_combos >= FAST_COMBO_MIN_COMBOS
+        and facts.fast_mana >= FAST_COMBO_MIN_FAST_MANA
+    )
+
+
 def _caveats(facts: ProfileFacts) -> tuple[str, ...]:
     notes: list[str] = []
-    if facts.average_mana_value is None:
+    if facts.average_mana_value is None and _fast_combo_needs_only_the_average(facts):
         notes.append("average mana value unknown, so the fast combo rule cannot be met")
     if facts.nonland_count < LOW_CONFIDENCE_BELOW:
         notes.append(
@@ -236,6 +246,7 @@ def _fast_mana(deck: ResolvedDeck) -> int:
         for resolved in deck.cards
         if resolved.data is not None
         and not resolved.data.is_land
+        and not resolved.data.back_is_land
         and resolved.data.produced_mana
         and mana_value(resolved.data.front_mana_cost) <= FAST_MANA_MAX_VALUE
     )

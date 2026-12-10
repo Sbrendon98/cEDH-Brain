@@ -40,6 +40,12 @@ class CardData:
         front, _, _ = self.front_type_line.partition("—")
         return "Land" in front.split()
 
+    @property
+    def back_is_land(self) -> bool:
+        """True for a modal double-faced card whose back face is a land."""
+        _, _, back = self.type_line.partition(" // ")
+        return self.layout == "modal_dfc" and "Land" in back.partition("—")[0].split()
+
     @classmethod
     def from_scryfall(cls, data: dict) -> "CardData":
         mana_cost, front_type_line, oracle_text, image_uri = _face_fields(data)
