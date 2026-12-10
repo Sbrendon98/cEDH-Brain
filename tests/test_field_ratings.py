@@ -408,15 +408,15 @@ def test_rate_deck_puts_every_not_enough_data_card_last_by_name_even_when_it_kee
     assert rated[1].win_delta is not None and rated[0].win_delta is None
 
 
-def test_win_items_count_draws_and_losses_as_games():
-    from cedh_brain.field.ratings import _win_item
+def testwin_items_count_draws_and_losses_as_games():
+    from cedh_brain.field.ratings import win_item
 
     played = FieldEntry("t", "p", frozenset(), 1, 2, 3, None, None, 1)
-    assert _win_item(played) == (1, 6)
+    assert win_item(played) == (1, 6)
     unknown = FieldEntry("t", "p", frozenset(), 1, None, 3, None, None, 1)
-    assert _win_item(unknown) is None
+    assert win_item(unknown) is None
     empty = FieldEntry("t", "p", frozenset(), 0, 0, 0, None, None, 1)
-    assert _win_item(empty) is None
+    assert win_item(empty) is None
 
 
 def test_the_average_cause_reads_a_value_exactly_on_a_threshold_as_inside_it():

@@ -39,6 +39,7 @@ class FieldEntry:
     cut: bool | None
     started_at: int | None
     tournament_size: int
+    top_cut: int = 0  # the tournament's top cut size, 0 when it has none or it is unknown
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ def _entry(tournament: Tournament, standing: Standing, commanders: frozenset[str
         cut=_cut(tournament, standing),
         started_at=tournament.started_at,
         tournament_size=len(tournament.standings),
+        top_cut=tournament.top_cut or 0,
     )
 
 

@@ -23,6 +23,7 @@ def entry(i, cards, wins, games, *, cut=None, player=None, record=True, tid=None
         cut,
         NOW,
         16,
+        4 if cut is not None else 0,
     )
 
 
