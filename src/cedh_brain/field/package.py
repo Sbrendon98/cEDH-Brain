@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from typing import Iterable
 
 from cedh_brain.commanders import commander_names
-from cedh_brain.field.estimates import combine_ratios, normal_interval, ratio_from_cluster_sums
+from cedh_brain.field.estimates import normal_interval
 from cedh_brain.field.field import BASIC_LANDS, CommanderField
-from cedh_brain.field.ratings import Sums, cluster_sums, rest_sums
+from cedh_brain.field.ratings import Sums, cluster_sums, compare_sums
 from cedh_brain.field.summary import (
     CONVERSION_SCALE,
     EntryItems,
@@ -97,8 +97,6 @@ def _roles(field: CommanderField, include, exclude, any_) -> tuple[tuple[str, ..
     commanders = commander_names(field.commanders)
     roles = tuple(_names(cards, commanders) for cards in (include, exclude, any_))
     every = [name for role in roles for name in role]
-    if not every:
-        raise ValueError("a package needs at least one card")
     if len(set(every)) < len(every):
         raise ValueError("a card can have only one role (found one card in more than one of include, exclude, any)")
     return roles
@@ -106,10 +104,11 @@ def _roles(field: CommanderField, include, exclude, any_) -> tuple[tuple[str, ..
 
 def _comparison(totals: Sums, taken: Sums, scale: float = 1.0, *, lone_value: bool = False) -> Comparison:
     """``taken`` are the matching decks' cluster sums; the rest is the field's totals without them."""
-    rest = rest_sums(totals, taken)
-    with_, without = ratio_from_cluster_sums(taken), ratio_from_cluster_sums(rest)
-    figures = figure(with_, scale, lone_value=lone_value), figure(without, scale, lone_value=lone_value)
-    difference = combine_ratios(with_, without)
+    difference = compare_sums(totals, taken)
+    figures = (
+        figure(difference.with_, scale, lone_value=lone_value),
+        figure(difference.without, scale, lone_value=lone_value),
+    )
     if difference.delta is None:
         return Comparison(*figures, None, None, None)
     low, high = normal_interval(difference.delta, difference.se)

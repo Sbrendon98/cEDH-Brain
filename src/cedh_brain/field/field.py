@@ -39,7 +39,7 @@ class FieldEntry:
     cut: bool | None
     started_at: int | None
     tournament_size: int
-    top_cut: int = 0  # the tournament's top cut size, 0 when it has none or it is unknown
+    top_cut: int = 0  # the tournament's top cut size; 0 means it has no cut (an unknown cut keeps its real size)
 
 
 @dataclass(frozen=True)

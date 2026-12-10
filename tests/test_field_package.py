@@ -85,7 +85,6 @@ def test_two_decks_of_one_player_count_as_one_cluster_and_one_player_has_no_inte
 
 
 def test_a_one_card_package_equals_the_card_ratings_raw_difference():
-    stat = None
     field = field_of([entry(i, {"A"} if i % 3 else {"B"}, (i * 7) % 6, 5, cut=i % 4 == 0, player=f"p{i % 20}") for i in range(60)])
     stat = card_stats(field, ["A"], RatingRules(min_decks_with=1, min_decks_without=1, min_players=2))["A"]
     result = analyse_package(field, include=["A"])
@@ -131,8 +130,7 @@ def test_basic_lands_and_commanders_are_refused():
 
 def test_a_package_needs_a_card_and_a_card_has_one_role():
     field = field_of([entry(0, {"A"}, 3, 5)])
-    with pytest.raises(ValueError, match="at least one card"):
-        analyse_package(field)
+    assert analyse_package(field).decks == 1
     with pytest.raises(ValueError, match="more than one"):
         analyse_package(field, include=["A"], exclude=["A"])
 
@@ -171,3 +169,15 @@ def test_roles_and_notes_are_reported():
     assert (result.include, result.exclude, result.any_) == (("A",), ("B",), ("Ghost",))
     assert not any("no deck matches" in note for note in result.notes)
     assert any("no deck matches" in note for note in analyse_package(field, include=["A", "B"]).notes)
+
+
+def test_a_package_with_no_cards_matches_the_whole_field():
+    field = field_of([entry(0, {"A"}, 3, 5, player="a"), entry(1, set(), 1, 5, player="b")])
+    result = analyse_package(field)
+    assert result.decks == 2 and result.share == 1.0
+
+
+def test_both_commanders_of_a_pair_field_are_refused(pair_field):
+    for name in (THRASIOS, TYMNA):
+        with pytest.raises(ValueError, match="commander"):
+            analyse_package(pair_field, include=[name])

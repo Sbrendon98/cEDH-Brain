@@ -54,9 +54,9 @@ class EntryItems:
 
 
 def conversion_item(entry: FieldEntry) -> Item:
-    if entry.cut is None or not entry.tournament_size:
+    if entry.cut is None or not entry.tournament_size or not entry.top_cut:
         return None
-    return (int(entry.cut), entry.top_cut / entry.tournament_size)  # type: ignore[return-value]
+    return (int(entry.cut), entry.top_cut / entry.tournament_size)
 
 
 def entry_items(field: CommanderField) -> EntryItems:

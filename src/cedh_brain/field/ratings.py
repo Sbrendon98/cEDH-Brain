@@ -31,7 +31,7 @@ from cedh_brain.field.shrinkage import REASON_FEW_ITEMS, Shrunk, shrink
 NOT_ENOUGH = "Not enough data"
 REASON_NO_SPREAD = "no measurable spread (every deck with it, or every deck without it, has the same rate)"
 
-Item = tuple[int, int] | None  # (y, x) of one entry, None when the entry has no such item
+Item = tuple[float, float] | None  # (y, x) of one entry, None when the entry has no such item
 Sums = dict[str, tuple[int, int]]  # cluster -> (sum y, sum x)
 
 

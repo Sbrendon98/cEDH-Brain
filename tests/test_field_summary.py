@@ -80,3 +80,19 @@ def test_an_empty_field_is_all_none_and_zero_counts():
 
 def test_basis_labels_counts_and_estimates():
     assert summarize(_items_field()).basis == "counted for the counts, estimate for the intervals"
+
+
+def test_an_entry_with_a_cut_but_no_cut_size_has_no_exposure():
+    import dataclasses
+
+    base = entry(0, set(), 3, 5, cut=True, player="a")
+    summary = summarize(field_of([dataclasses.replace(base, top_cut=0), entry(1, set(), 1, 5, cut=False, player="b")]))
+    assert summary.cut_entries == 1 and summary.cuts == 0
+
+
+def test_an_entry_with_no_tournament_size_has_no_exposure():
+    import dataclasses
+
+    base = entry(0, set(), 3, 5, cut=True, player="a")
+    summary = summarize(field_of([dataclasses.replace(base, tournament_size=0), entry(1, set(), 1, 5, cut=False, player="b")]))
+    assert summary.cut_entries == 1
