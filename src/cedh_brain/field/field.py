@@ -40,6 +40,8 @@ class FieldEntry:
     started_at: int | None
     tournament_size: int
     top_cut: int = 0  # the tournament's top cut size; 0 means it has no cut (an unknown cut keeps its real size)
+    tournament_name: str = ""
+    player_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,7 +73,7 @@ def _cut(tournament: Tournament, standing: Standing) -> bool | None:
     return standing.player_id in tournament.cut_player_ids
 
 
-def _entry(tournament: Tournament, standing: Standing, commanders: frozenset[str]) -> FieldEntry:
+def entry_of_standing(tournament: Tournament, standing: Standing, commanders: frozenset[str]) -> FieldEntry:
     return FieldEntry(
         tid=tournament.tid,
         player_id=standing.player_id,
@@ -83,7 +85,20 @@ def _entry(tournament: Tournament, standing: Standing, commanders: frozenset[str
         started_at=tournament.started_at,
         tournament_size=len(tournament.standings),
         top_cut=tournament.top_cut or 0,
+        tournament_name=tournament.name,
+        player_name=standing.player,
     )
+
+
+def windowed(snapshot: Snapshot, since_days: int | None, min_players: int | None) -> Snapshot:
+    """The tournaments a field is read from: the window before the newest one, then the minimum size.
+
+    ``min_players`` below 1 is refused.
+    """
+    if min_players is not None and min_players < 1:
+        raise ValueError(f"min_players must be at least 1, not {min_players}")
+    window = snapshot if since_days is None else snapshot.last_days(since_days)
+    return window if min_players is None else window.min_players(min_players)
 
 
 def build_field(
@@ -97,14 +112,10 @@ def build_field(
 
     ``min_players`` keeps tournaments of at least that many players; below 1 is refused.
     """
-    if min_players is not None and min_players < 1:
-        raise ValueError(f"min_players must be at least 1, not {min_players}")
+    window = windowed(snapshot, since_days, min_players)
     names = commander_names(commanders)
-    window = snapshot if since_days is None else snapshot.last_days(since_days)
-    if min_players is not None:
-        window = window.min_players(min_players)
     entries = tuple(
-        _entry(tournament, standing, names)
+        entry_of_standing(tournament, standing, names)
         for tournament, standing in commander_entries(window, names)
         if is_complete(standing)
     )

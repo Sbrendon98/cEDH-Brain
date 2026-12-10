@@ -5,6 +5,9 @@ Names are matched on the front face. The matching decks are compared with the re
 average, which already contains them; the average is printed beside, so both readings are possible), using the same
 clustered ratio and difference as the card ratings. Everything reads "decks that include / exclude these cards" and
 "associated with", never as causes. The evidence word comes from the number of matching decks alone.
+
+A deck holds its own commanders as well as its cards, so a commander named as an include matches every deck of that
+commander set (used by the package in other commanders; a field's own commanders are refused as package cards).
 """
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ from typing import Iterable
 
 from cedh_brain.commanders import commander_names
 from cedh_brain.field.estimates import normal_interval
-from cedh_brain.field.field import BASIC_LANDS, CommanderField
+from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry
 from cedh_brain.field.ratings import Sums, cluster_sums, compare_sums
 from cedh_brain.field.summary import (
     CONVERSION_SCALE,
@@ -49,6 +52,23 @@ class Comparison:
     delta: float | None
     low: float | None
     high: float | None
+
+
+@dataclass(frozen=True)
+class Roles:
+    """The validated cards of a package, each name once, in one of three roles."""
+
+    include: tuple[str, ...]
+    exclude: tuple[str, ...]
+    any_: tuple[str, ...]
+
+    def matches(self, entry: FieldEntry, commanders: frozenset[str]) -> bool:
+        """Whether the deck holds every include card and no exclude card, its commanders counting as held."""
+
+        def holds(name: str) -> bool:
+            return name in entry.cards or name in commanders
+
+        return all(holds(name) for name in self.include) and not any(holds(name) for name in self.exclude)
 
 
 @dataclass(frozen=True)
@@ -93,10 +113,11 @@ def _names(cards: Iterable[str], commanders: frozenset[str]) -> tuple[str, ...]:
     return tuple(names)
 
 
-def _roles(field: CommanderField, include, exclude, any_) -> tuple[tuple[str, ...], ...]:
-    commanders = commander_names(field.commanders)
-    roles = tuple(_names(cards, commanders) for cards in (include, exclude, any_))
-    every = [name for role in roles for name in role]
+def package_roles(commanders: Iterable[str], include: Iterable[str] = (), exclude: Iterable[str] = (), any_: Iterable[str] = ()) -> Roles:
+    """The package's roles, checked against the commanders of the field they are read in (names, any order)."""
+    names = commander_names(commanders)
+    roles = Roles(*(_names(cards, names) for cards in (include, exclude, any_)))
+    every = [name for role in (roles.include, roles.exclude, roles.any_) for name in role]
     if len(set(every)) < len(every):
         raise ValueError("a card can have only one role (found one card in more than one of include, exclude, any)")
     return roles
@@ -115,10 +136,6 @@ def _comparison(totals: Sums, taken: Sums, scale: float = 1.0, *, lone_value: bo
     return Comparison(*figures, scale * difference.delta, scale * low, scale * high)
 
 
-def _matches(entry, include: tuple[str, ...], exclude: tuple[str, ...]) -> bool:
-    return all(name in entry.cards for name in include) and not any(name in entry.cards for name in exclude)
-
-
 def _notes(never_seen: tuple[str, ...], decks: int) -> tuple[str, ...]:
     notes = [f"{name}: never seen in this field" for name in never_seen]
     if decks == 0:
@@ -133,16 +150,21 @@ def analyse_package(
     any_: Iterable[str] = (),
 ) -> PackageResult:
     """The decks of ``field`` holding every include and no exclude card, against the rest of the field."""
-    included, excluded, shown = _roles(field, include, exclude, any_)
+    return analyse_roles(field, package_roles(field.commanders, include, exclude, any_))
+
+
+def analyse_roles(field: CommanderField, roles: Roles) -> PackageResult:
+    """The same analysis for roles already checked by ``package_roles``; every caller shares this estimator."""
     items = entry_items(field)
-    positions = [i for i, entry in enumerate(field.entries) if _matches(entry, included, excluded)]
+    held = frozenset(field.commanders)
+    positions = [i for i, entry in enumerate(field.entries) if roles.matches(entry, held)]
     matching = [field.entries[i] for i in positions]
-    seen = set().union(*(entry.cards for entry in field.entries)) if field.entries else set()
-    never_seen = tuple(sorted(name for name in (*included, *excluded, *shown) if name not in seen))
-    return _result(field, items, positions, (included, excluded, shown), matching, never_seen)
+    seen = held.union(*(entry.cards for entry in field.entries))
+    never_seen = tuple(sorted(name for name in (*roles.include, *roles.exclude, *roles.any_) if name not in seen))
+    return _result(field, items, positions, roles, matching, never_seen)
 
 
-def _result(field, items: EntryItems, positions, roles, matching, never_seen) -> PackageResult:
+def _result(field, items: EntryItems, positions, roles: Roles, matching, never_seen) -> PackageResult:
     everything = range(len(field.entries))
     win_totals = cluster_sums(items.keys, items.win, everything)
     cut_totals = cluster_sums(items.keys, items.conversion, everything)
@@ -151,9 +173,9 @@ def _result(field, items: EntryItems, positions, roles, matching, never_seen) ->
     decks, size = len(positions), len(field.entries)
     return PackageResult(
         commanders=field.commanders,
-        include=roles[0],
-        exclude=roles[1],
-        any_=roles[2],
+        include=roles.include,
+        exclude=roles.exclude,
+        any_=roles.any_,
         field_decks=size,
         decks=decks,
         share=decks / size if size else None,
@@ -165,7 +187,7 @@ def _result(field, items: EntryItems, positions, roles, matching, never_seen) ->
         field_conversion=conversion_figure(cut_totals),
         evidence=evidence_word(decks),
         evidence_rule=EVIDENCE_RULE,
-        any_decks={name: sum(name in entry.cards for entry in matching) for name in roles[2]},
+        any_decks={name: sum(name in entry.cards for entry in matching) for name in roles.any_},
         never_seen=never_seen,
         notes=_notes(never_seen, decks),
     )

@@ -368,3 +368,11 @@ def test_an_entry_of_a_tournament_without_a_cut_has_top_cut_size_zero():
         snapshot(tournament("t", [standing("a", cards=deck("X"))], top_cut=4)), {KINNAN}, since_days=None
     ).entries
     assert [e.top_cut for e in entries] == [4]
+
+
+def test_an_entry_carries_its_tournament_name_and_player_name():
+    snap = snapshot(
+        Tournament("t1", "Big Event", NOW, 0, (Standing("Logan Guenther", "id1", 1, 0, 2, (KINNAN,), deck("Sol Ring")),), frozenset(), True)
+    )
+    (entry,) = build_field(snap, {KINNAN}, since_days=None).entries
+    assert (entry.tournament_name, entry.player_name) == ("Big Event", "Logan Guenther")
