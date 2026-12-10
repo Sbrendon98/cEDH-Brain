@@ -53,6 +53,7 @@ class PairAssociation:
 
 @dataclass(frozen=True)
 class ComboAssociation:
+    combo_id: str
     pieces: tuple[str, ...]
     decks_running: int
     share: float
@@ -76,6 +77,7 @@ class Build:
     conversion_interval: tuple[float, float] | None
     games: int
     entries_with_cut_outcome: int
+    leader_cards: tuple[str, ...] = ()
     basis: str = "estimate"
     note: str = BUILD_NOTE
 
@@ -100,6 +102,21 @@ def _bits(entries: Sequence, cards: Sequence[str], index: Iterable[int]) -> dict
     return bits
 
 
+def log_odds(both: int, only_a: int, only_b: int, neither: int) -> float:
+    """Log odds ratio with the Haldane correction, ``ln(((both+.5)(neither+.5)) / ((only_a+.5)(only_b+.5)))``."""
+    return math.log(((both + 0.5) * (neither + 0.5)) / ((only_a + 0.5) * (only_b + 0.5)))
+
+
+def log_odds_se(both: int, only_a: int, only_b: int, neither: int) -> float:
+    """Standard error of the corrected log odds: ``sqrt(sum 1/(cell + .5))``."""
+    return math.sqrt(sum(1 / (cell + 0.5) for cell in (both, only_a, only_b, neither)))
+
+
+def lift(both: int, only_a: int, only_b: int, size: int) -> float:
+    """Observed over expected co-occurrence: ``both * N / ((both + only_a)(both + only_b))``."""
+    return both * size / ((both + only_a) * (both + only_b))
+
+
 def _pair_row(a: str, b: str, bits: dict[str, int], size: int, min_both: int) -> PairAssociation | None:
     a_bits, b_bits = bits.get(a, 0), bits.get(b, 0)
     both = (a_bits & b_bits).bit_count()
@@ -108,10 +125,12 @@ def _pair_row(a: str, b: str, bits: dict[str, int], size: int, min_both: int) ->
     only_a = a_bits.bit_count() - both
     only_b = b_bits.bit_count() - both
     neither = size - both - only_a - only_b
-    log_odds = math.log(((both + 0.5) * (neither + 0.5)) / ((only_a + 0.5) * (only_b + 0.5)))
-    se = math.sqrt(sum(1 / (cell + 0.5) for cell in (both, only_a, only_b, neither)))
-    lift = both * size / ((both + only_a) * (both + only_b))
-    return PairAssociation(a, b, both, only_a, only_b, neither, log_odds, se, lift)
+    return PairAssociation(
+        a, b, both, only_a, only_b, neither,
+        log_odds(both, only_a, only_b, neither),
+        log_odds_se(both, only_a, only_b, neither),
+        lift(both, only_a, only_b, size),
+    )  # fmt: skip
 
 
 def _label(row: PairAssociation) -> str:
@@ -119,6 +138,7 @@ def _label(row: PairAssociation) -> str:
 
 
 def _pair_finding(finding: Finding, row: PairAssociation) -> Finding:
+    """The reason quotes the half whose numbers the finding reports (confirmation when confirmed)."""
     """The guard's numbers are on the log-odds scale; the likely range is reported on the lift scale."""
     return replace(
         finding,
@@ -164,7 +184,7 @@ def card_pairs(field: CommanderField, *, min_play_rate: float = 0.10, min_both: 
     discovery, rows = _pair_candidates(field.entries, left, min_both, min_play_rate, "discovery")
     confirmation, confirmed_rows = _pair_candidates(field.entries, right, min_both, min_play_rate, "confirmation")
     result = guard("card pairs", discovery, confirmation, min_decks=min_both)
-    findings = tuple(_pair_finding(finding, rows[finding.label]) for finding in result.findings)
+    findings = tuple(_pair_finding(finding, confirmed_rows.get(finding.label) or rows[finding.label]) for finding in result.findings)
     passed = {finding.label for finding in (*result.findings, *result.unconfirmed)}
     winners = {finding.label for finding in result.findings}
     details = tuple(
@@ -204,8 +224,28 @@ def _combo_side(field, keys, positions, running, cut, support):
     return Candidate("", difference_.delta, difference_.se, support), difference_
 
 
-def combo_associations(field: CommanderField, combos: ComboReport) -> FamilyResult:
+def combo_associations(
+    field: CommanderField,
+    combos: ComboReport,
+    *,
+    min_with: int = 20,
+    min_without: int = 20,
+) -> FamilyResult:
     """Run each combo's win rate and top-cut difference through the guard; skip combos with too few decks."""
+    if not field:
+        return FamilyResult(
+            family="combo win rate / combo top cut",
+            tests_run=0,
+            passed_discovery=0,
+            confirmed=0,
+            findings=(),
+            unconfirmed=(),
+            skipped=(),
+            note="no field data: the field has no decks",
+            rules=(
+                "no tests run: the field has no decks. Findings would be 'associated with', never causes."
+            ),
+        )
     commander = field.commanders[0] if field.commanders else None
     keys = [cluster_key(index, entry) for index, entry in enumerate(field.entries)]
     decks = [{front_face(card) for card in entry.cards} | ({commander} if commander else set()) for entry in field.entries]
@@ -216,16 +256,17 @@ def combo_associations(field: CommanderField, combos: ComboReport) -> FamilyResu
         pieces = tuple(front_face(piece) for piece in combo.cards)
         running = {position for position, cards in enumerate(decks) if set(pieces) <= cards}
         label = " + ".join(pieces)
-        if len(running) < 20 or len(field) - len(running) < 20:
+        if len(running) < min_with or len(field) - len(running) < min_without:
             missing = sorted(set(pieces) - set().union(*decks)) if decks else list(pieces)
             note = (
                 f"no deck holds every piece (missing {', '.join(missing)})" if missing
-                else f"only {len(running)} of {len(field)} decks run it (need 20 running and 20 not)"
+                else f"only {len(running)} of {len(field)} decks run it "
+                f"(need {min_with} running and {min_without} not)"
             )
             skipped.append(f"combo {label}: {note}")
-            details.append(ComboAssociation(pieces, len(running), len(running) / len(field), note=note))
+            details.append(ComboAssociation(combo.id, pieces, len(running), len(running) / len(field), note=note))
             continue
-        row = ComboAssociation(pieces, len(running), len(running) / len(field))
+        row = ComboAssociation(combo.id, pieces, len(running), len(running) / len(field))
         for cut, tag, disc, conf in (
             (False, "win", win_discovery, win_confirmation),
             (True, "cut", cut_discovery, cut_confirmation),
@@ -236,19 +277,19 @@ def combo_associations(field: CommanderField, combos: ComboReport) -> FamilyResu
                 side = _combo_side(field, keys, positions, running, cut, support)
                 if side is not None:
                     candidate, difference_ = side
-                    bucket.append(replace(candidate, label=f"{tag}: {label}"))
+                    bucket.append(replace(candidate, label=f"{tag}: {combo.id}: {label}"))
                     span = normal_interval(difference_.delta, difference_.se)
                     if tag == "win":
                         row = replace(row, win_difference=(difference_.delta, span))
                     else:
                         row = replace(row, cut_difference=(difference_.delta, span))
         details.append(row)
-    win = guard("combo win rate", win_discovery, win_confirmation)
-    cut = guard("combo top cut", cut_discovery, cut_confirmation)
+    win = guard("combo win rate", win_discovery, win_confirmation, min_decks=min(min_with, min_without))
+    cut = guard("combo top cut", cut_discovery, cut_confirmation, min_decks=min(min_with, min_without))
     confirmed = {finding.label for finding in (*win.findings, *cut.findings)}
     details = [
-        replace(detail, win_confirmed=f"win: {' + '.join(detail.pieces)}" in confirmed,
-                cut_confirmed=f"cut: {' + '.join(detail.pieces)}" in confirmed)
+        replace(detail, win_confirmed=f"win: {detail.combo_id}:" in {label.split(": ")[0] + ": " + detail.combo_id + ":" for label in confirmed},
+                cut_confirmed=f"cut: {detail.combo_id}:" in {label.split(": ")[0] + ": " + detail.combo_id + ":" for label in confirmed})
         for detail in details
     ]
     return FamilyResult(
@@ -313,7 +354,9 @@ def _defining_cards(field: CommanderField, members: Sequence[int], staples: froz
     return tuple(card for _, card in strongest[:8])
 
 
-def _groups(field: CommanderField, staples: frozenset[str], similarity: float) -> list[list[int]]:
+def _groups(field: CommanderField, staples: frozenset[str], similarity: float) -> list[tuple[frozenset[str], list[int]]]:
+    # (tid, player_id) order; entries with equal keys keep their field order (Python's stable sort), so the leader
+    # of a build made of identical-key decks is the first such deck in the field
     ordered = sorted(range(len(field.entries)), key=lambda i: (field.entries[i].tid, field.entries[i].player_id))
     sets = {position: frozenset(field.entries[position].cards - staples) for position in ordered}
     groups: list[tuple[frozenset[str], list[int]]] = []
@@ -324,10 +367,12 @@ def _groups(field: CommanderField, staples: frozenset[str], similarity: float) -
                 break
         else:
             groups.append((sets[position], [position]))
-    return [members for _, members in groups]
+    return groups
 
 
-def _build(field: CommanderField, index: int, label: str, members: Sequence[int], keys, staples) -> Build:
+def _build(
+    field: CommanderField, index: int, label: str, members: Sequence[int], keys, staples, leader: frozenset[str] = frozenset()
+) -> Build:
     win_rate, conversion, games, cuts = _build_ratios(field, members, keys)
     return Build(
         index=index,
@@ -341,7 +386,19 @@ def _build(field: CommanderField, index: int, label: str, members: Sequence[int]
         conversion_interval=_interval(conversion),
         games=games,
         entries_with_cut_outcome=cuts,
+        leader_cards=tuple(sorted(leader)),
     )
+
+
+def staple_cards(field: CommanderField, staple_rate: float = 0.60) -> frozenset[str]:
+    """Cards in at least ``staple_rate`` of the field's decks (the threshold is inclusive)."""
+    if not field:
+        return frozenset()
+    counts: dict[str, int] = {}
+    for entry in field.entries:
+        for card in entry.cards:
+            counts[card] = counts.get(card, 0) + 1
+    return frozenset(card for card, count in counts.items() if count / len(field) >= staple_rate)
 
 
 def builds(
@@ -350,16 +407,15 @@ def builds(
     """Groups of decks sharing non-staple cards; the small ones are merged into a last "other" group."""
     if not field:
         return ()
-    counts: dict[str, int] = {}
-    for entry in field.entries:
-        for card in entry.cards:
-            counts[card] = counts.get(card, 0) + 1
-    staples = frozenset(card for card, count in counts.items() if count / len(field) >= staple_rate)
+    staples = staple_cards(field, staple_rate)
     groups = _groups(field, staples, similarity)
     keys = [cluster_key(index, entry) for index, entry in enumerate(field.entries)]
-    big = [members for members in groups if len(members) >= min_size]
-    small = [position for members in groups if len(members) < min_size for position in members]
-    result = [_build(field, index, f"Build {index + 1}", members, keys, staples) for index, members in enumerate(big)]
+    big = [group for group in groups if len(group[1]) >= min_size]
+    small = [position for _, members in groups if len(members) < min_size for position in members]
+    result = [
+        _build(field, index, f"Build {index + 1}", members, keys, staples, leader)
+        for index, (leader, members) in enumerate(big)
+    ]
     if small:
         result.append(_build(field, len(big), "other", small, keys, staples))
     return tuple(result)

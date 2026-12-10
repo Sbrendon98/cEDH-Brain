@@ -1,3 +1,5 @@
+import dataclasses
+import json
 import math
 import random
 
@@ -260,3 +262,18 @@ def test_q_and_confirm_p_are_told_apart():
     assert defaults.passed_discovery == 1 and defaults.confirmed == 1
     swapped = guard("pairs", discovery, confirmation, q=0.05, confirm_p=0.10)
     assert swapped.passed_discovery == 0 and swapped.confirmed == 0
+
+
+def test_a_finding_without_a_confirmation_candidate_has_no_p_value_and_no_nan():
+    result = guard("pairs", [candidate("Gone", 0.10)], [candidate("Other", 0.10)])
+    (finding,) = result.unconfirmed
+    assert finding.p_confirmation is None  # not NaN
+    text = json.dumps(dataclasses.asdict(finding))
+    assert "NaN" not in text and '"p_confirmation": null' in text
+
+
+def test_a_confirmed_finding_has_a_finite_confirmation_p_value():
+    result = guard("pairs", [candidate("Real", 0.10)], [candidate("Real", 0.10)])
+    (finding,) = result.findings
+    assert finding.p_confirmation is not None and math.isfinite(finding.p_confirmation)
+    assert finding.p_confirmation < 0.05

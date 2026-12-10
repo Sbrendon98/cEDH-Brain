@@ -7,7 +7,17 @@ from pathlib import Path
 import pytest
 
 from cedh_brain.combos import Combo, ComboReport, parse_combos
-from cedh_brain.field.associations import Build, ComboAssociation, builds, card_pairs, combo_associations
+from cedh_brain.field.associations import (
+    Build,
+    ComboAssociation,
+    builds,
+    card_pairs,
+    combo_associations,
+    lift,
+    log_odds,
+    log_odds_se,
+    staple_cards,
+)
 from cedh_brain.field.field import CommanderField, build_field
 from cedh_brain.field.safeguards import split_by_tournament
 from cedh_brain.snapshot import Snapshot
@@ -177,9 +187,9 @@ def combos_report():
 def test_a_planted_combo_is_confirmed_and_its_deck_count_is_hand_counted():
     result = combo_associations(combo_entries(), combos_report())
     labels = [finding.label for finding in result.findings]
-    assert "win: Za + Zb" in labels
+    assert "win: z: Za + Zb" in labels
     assert not any("Wb" in label for label in labels)
-    z = next(detail for detail in result.details if detail.pieces == ("Za", "Zb"))
+    z = next(detail for detail in result.details if detail.combo_id == "z")
     assert isinstance(z, ComboAssociation) and z.decks_running == 100 and z.share == pytest.approx(0.05)
     assert z.win_confirmed is True and z.win_difference is not None
     win, interval = z.win_difference
@@ -204,7 +214,7 @@ def test_a_combo_with_too_few_decks_not_running_it_is_skipped_with_a_reason():
 def test_a_combo_with_a_piece_no_deck_holds_is_skipped_with_a_reason():
     result = combo_associations(combo_entries(), combos_report())
     assert any("No Such Card" in label for label in result.skipped)
-    gone = next(detail for detail in result.details if detail.pieces == ("Za", "No Such Card"))
+    gone = next(detail for detail in result.details if detail.combo_id == "gone")
     assert gone.decks_running == 0 and gone.note is not None and "no deck" in gone.note
 
 
@@ -219,9 +229,9 @@ def test_a_combo_piece_matches_a_deck_card_on_its_front_face_and_the_commander_c
         retrieved_at="2026-12-10T00:00:00Z",
     )
     result = combo_associations(field_of(entries), report)
-    esika = next(detail for detail in result.details if detail.pieces == ("Esika, God of the Tree", KINNAN))
+    esika = next(detail for detail in result.details if detail.combo_id == "e")
     assert esika.decks_running == 100  # the double-faced name in the deck counts as its front face
-    every = next(detail for detail in result.details if detail.pieces == ("A", "B", KINNAN))
+    every = next(detail for detail in result.details if detail.combo_id == "c")
     assert every.decks_running == 100  # A and B in the same 100 decks, Kinnan as the commander
     assert result.tests_run == 4
 
@@ -258,6 +268,8 @@ def test_two_card_sets_form_two_builds_and_the_noise_goes_to_other():
     assert first.win_rate.value is not None and first.win_interval is not None
     assert first.conversion_rate.value is not None and first.conversion_interval is not None
     assert first.games == 50 * 5 and first.entries_with_cut_outcome == 50
+    # the leader is the build's first deck in (tid, player_id) order: the first A deck holds D too
+    assert first.leader_cards == ("A1", "A2", "A3", "A4", "A5", "D")
     assert isinstance(first, Build) and first.basis == "estimate" and "not a named archetype" in first.note
 
 
@@ -323,3 +335,102 @@ def test_real_sample_plumbing(sample_field):
     assert time.perf_counter() - started < 60.0  # all three together, on the real 289-deck sample
     assert found.tests_run == 2 * expected  # win rate and top cut per combo
     assert groups
+
+
+# ---- Task 6 review pins
+
+
+def test_the_pair_statistic_is_hand_checked_on_one_2x2_table():
+    # both 100, only_a 250, only_b 300, neither 350 over N = 1000
+    # (100.5 * 350.5) / (250.5 * 300.5) = 35225.25 / 75275.25 = 0.4679527...; ln = -0.7593882405264065
+    # se = sqrt(1/100.5 + 1/250.5 + 1/300.5 + 1/350.5) = 0.141855979052661
+    # lift = 100 * 1000 / ((100 + 250)(100 + 300)) = 100000 / 140000 = 0.7142857142857143
+    assert log_odds(100, 250, 300, 350) == pytest.approx(-0.7593882405264065, abs=1e-12)
+    assert log_odds_se(100, 250, 300, 350) == pytest.approx(0.141855979052661, abs=1e-12)
+    assert lift(100, 250, 300, 1000) == pytest.approx(0.7142857142857143, abs=1e-12)
+    assert log_odds(100, 250, 300, 350) < 0 and lift(100, 250, 300, 1000) < 1
+
+
+def test_a_combo_piece_spelled_with_its_back_face_matches_a_deck_card_without_it():
+    entries = []
+    for i in range(200):
+        cards = {"Esika, God of the Tree"} if i < 100 else {"C"}
+        entries.append(entry(i, cards, i % 6, 5, cut=i % 2 == 0, player=f"p{i}", tid=f"t{i}"))
+    report = ComboReport(
+        included=(Combo("dfc", ("Esika, God of the Tree // The Prismatic Bridge", KINNAN)),),
+        almost_included=(),
+        retrieved_at="x",
+    )
+    result = combo_associations(field_of(entries), report)
+    (detail,) = result.details
+    assert detail.decks_running == 100 and detail.combo_id == "dfc"
+
+
+def test_a_combo_family_on_an_empty_field_is_empty_with_a_note():
+    result = combo_associations(field_of([]), combos_report())
+    assert (result.tests_run, result.passed_discovery, result.confirmed) == (0, 0, 0)
+    assert result.findings == () and result.skipped == ()
+    assert result.note is not None and "no field data" in result.note
+
+
+def test_the_combo_minimums_come_from_the_parameters():
+    result = combo_associations(combo_entries(), combos_report())
+    assert result.tests_run == 4  # default 20 running / 20 not
+    strict = combo_associations(combo_entries(), combos_report(), min_with=150)
+    assert strict.tests_run == 0
+    assert any("need 150 running" in label for label in strict.skipped)
+
+
+def test_the_not_running_minimum_comes_from_the_parameters():
+    # 2,000 decks with 100 running: 1,900 do not, so a minimum of 1,901 cannot be met
+    result = combo_associations(combo_entries(), combos_report(), min_without=1901)
+    assert result.tests_run == 0
+    assert any("need 20 running and 1901 not" in label for label in result.skipped)
+
+
+def test_two_combos_with_the_same_pieces_are_told_apart_by_their_ids():
+    report = ComboReport(
+        included=(Combo("twin-a", ("Za", "Zb")), Combo("twin-b", ("Za", "Zb"))),
+        almost_included=(),
+        retrieved_at="x",
+    )
+    result = combo_associations(combo_entries(), report)
+    labels = {finding.label for finding in result.findings}
+    assert "win: twin-a: Za + Zb" in labels and "win: twin-b: Za + Zb" in labels
+    assert result.tests_run == 4  # two combos counted separately, win rate and top cut
+
+
+def test_a_card_at_exactly_the_staple_rate_is_a_staple():
+    entries = [entry(i, {"S", "X"}, 2, 5, player=f"p{i}") for i in range(60)]
+    entries += [entry(60 + i, {"X"}, 2, 5, player=f"q{i}") for i in range(40)]
+    field = field_of(entries)
+    assert "S" in staple_cards(field, 0.60)  # 60 of 100, inclusive
+    assert "S" not in staple_cards(field, 0.61)
+    assert "X" in staple_cards(field, 0.60)  # X is in every deck
+
+
+def test_defining_cards_are_the_eight_strongest_by_difference_sorted_by_name_on_ties():
+    # 30 decks hold C0..C9 and 30 hold none: each card is in 1.0 of its build and 0.5 of the field, a 0.5 difference
+    entries = [entry(i, {f"C{k}" for k in range(10)}, 2, 5, player=f"p{i}") for i in range(30)]
+    entries += [entry(30 + i, set(), 2, 5, player=f"q{i}") for i in range(30)]
+    first, _other = builds(field_of(entries))
+    assert first.defining_cards == ("C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7")  # ties by name, top eight
+
+
+def test_build_order_for_equal_keys_follows_the_field_order():
+    # all three decks share (tid, player_id): the stable sort keeps the field order, so the leaders are in field order
+    entries = [
+        entry(0, {"A1"}, 2, 5, player="same", tid="same"),
+        entry(1, {"B1"}, 2, 5, player="same", tid="same"),
+        entry(2, {"C1"}, 2, 5, player="same", tid="same"),
+    ]
+    labels = [(build.label, build.defining_cards) for build in builds(field_of(entries), min_size=1)]
+    assert labels == [("Build 1", ("A1",)), ("Build 2", ("B1",)), ("Build 3", ("C1",))]
+
+
+def test_a_confirmed_pairs_reason_quotes_the_confirmation_half_it_reports():
+    result = card_pairs(pair_entries())
+    x_y = next(finding for finding in result.findings if finding.label == "X + Y")
+    row = next(item for item in result.details if (item.a, item.b) == ("X", "Y") and item.half == "confirmation")
+    assert f"lift {row.lift:.2f}" in x_y.reason  # 1.55 in confirmation, 1.77 in discovery
+    assert f"lift {row.lift:.2f}" != "lift 1.77"

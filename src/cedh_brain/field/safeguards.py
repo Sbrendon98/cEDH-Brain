@@ -42,7 +42,7 @@ class Finding:
     estimate: float
     interval: tuple[float, float]
     p_discovery: float
-    p_confirmation: float
+    p_confirmation: float | None
     passed_discovery: bool
     confirmed: bool
     n_discovery: int
@@ -62,6 +62,7 @@ class FamilyResult:
     wording: str = "associated with"
     rules: str = ""
     details: tuple = ()  # typed rows of the caller's family (pairs, combos); empty for a plain guard
+    note: str | None = None  # set by a caller when the family could not be run (e.g. an empty field)
 
 
 def _check_se(se: float) -> None:
@@ -130,7 +131,7 @@ def _confirm(discovered: Candidate, p_discovery: float, check: Candidate | None,
     if check is None:
         base = Finding(
             discovered.label, discovered.estimate, normal_interval(discovered.estimate, discovered.se),
-            p_discovery, float("nan"), True, False, discovered.n_decks, 0,
+            p_discovery, None, True, False, discovered.n_decks, 0,
         )  # fmt: skip
         return _unconfirmed(base, "no confirmation-half candidate for this label")
     p_confirmation = one_sided_p(check.estimate, check.se, 1 if discovered.estimate > 0 else -1)
