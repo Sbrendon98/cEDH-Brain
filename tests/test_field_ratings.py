@@ -406,3 +406,43 @@ def test_rate_deck_puts_every_not_enough_data_card_last_by_name_even_when_it_kee
     assert [stat.rating for stat in rated] == ["Not enough data"] * 3
     assert [stat.name for stat in rated] == ["Rare", "T0", "T1"]
     assert rated[1].win_delta is not None and rated[0].win_delta is None
+
+
+def test_win_items_count_draws_and_losses_as_games():
+    from cedh_brain.field.ratings import _win_item
+
+    played = FieldEntry("t", "p", frozenset(), 1, 2, 3, None, None, 1)
+    assert _win_item(played) == (1, 6)
+    unknown = FieldEntry("t", "p", frozenset(), 1, None, 3, None, None, 1)
+    assert _win_item(unknown) is None
+    empty = FieldEntry("t", "p", frozenset(), 0, 0, 0, None, None, 1)
+    assert _win_item(empty) is None
+
+
+def test_the_average_cause_reads_a_value_exactly_on_a_threshold_as_inside_it():
+    from cedh_brain.field.ratings import _average_cause
+
+    rules = RatingRules()
+    assert _average_cause(shrunk(0.01, low=-0.005), rules) == "likely range includes 0"
+    assert _average_cause(shrunk(-0.01, high=0.005), rules) == "likely range includes 0"
+    assert _average_cause(shrunk(0.009, low=-0.005), rules) == "below +1.00 points"
+
+
+def test_a_measured_top_cut_difference_adds_no_unavailable_note():
+    from cedh_brain.field.ratings import _Measure, _stat
+
+    measure = _Measure(50, 250, 250, None, None)
+    win, cut = shrunk(0.02, low=0.01), shrunk(-0.02, high=-0.01)
+    rated = _stat("X", measure, 100, (win, cut), (None, None), RatingRules())
+    assert not any("top-cut difference not available" in reason for reason in rated.reasons)
+    # a cut difference that exists is never called unavailable, even when the cut side also has a shortfall note
+    short = _stat("X", measure, 100, (win, cut), (None, "a shortfall"), RatingRules())
+    assert not any("top-cut difference not available" in reason for reason in short.reasons)
+    missing = _stat("X", measure, 100, (win, None), (None, "fewer than 5 players with the card"), RatingRules())
+    assert missing.reasons[1] == "top-cut difference not available: fewer than 5 players with the card"
+
+
+def test_an_absent_card_has_zero_decks_and_zero_games():
+    field = field_of([entry(0, {"A"}, 2, 5, player="p0"), entry(1, {"A"}, 3, 5, player="p1")])
+    missing = card_stats(field, ["Nowhere"])["Nowhere"]
+    assert (missing.decks_with, missing.games_with, missing.games_without) == (0, 0, 10)

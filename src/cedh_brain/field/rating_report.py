@@ -287,9 +287,9 @@ def _finding_dict(finding) -> dict:
 
 
 def _pair_family_dict(report: RatingReport) -> dict | None:
+    if report.pairs is None:
+        return None
     base = _family_dict(report.pairs)
-    if base is None or report.pairs is None:
-        return base
     rows = _pair_rows(report.pairs)
     findings = []
     for finding in report.pairs.findings:
@@ -312,9 +312,9 @@ def _pair_family_dict(report: RatingReport) -> dict | None:
 
 
 def _combo_family_dict(report: RatingReport) -> dict | None:
+    if report.combos is None:
+        return None
     base = _family_dict(report.combos)
-    if base is None or report.combos is None:
-        return base
     known = {detail.combo_id: detail for detail in report.combos.details}
     deck = set(report.deck_cards) | {report.commander}
     findings = []

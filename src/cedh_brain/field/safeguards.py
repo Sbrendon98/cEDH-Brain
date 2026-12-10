@@ -112,43 +112,64 @@ def split_by_tournament(tids: Iterable[str]) -> tuple[frozenset[str], frozenset[
     return frozenset(discovery), frozenset(confirmation)
 
 
-def _unconfirmed(finding: Finding, reason: str) -> Finding:
+def _finding(
+    discovered: Candidate,
+    *,
+    label: str,
+    estimate: float,
+    interval: tuple[float, float],
+    p_discovery: float,
+    p_confirmation: float | None,
+    confirmed: bool,
+    n_confirmation: int,
+    reason: str | None = None,
+) -> Finding:
+    """Every finding passed discovery; the reason is only for the ones that did not confirm."""
     return Finding(
-        label=finding.label,
-        estimate=finding.estimate,
-        interval=finding.interval,
-        p_discovery=finding.p_discovery,
-        p_confirmation=finding.p_confirmation,
+        label=label,
+        estimate=estimate,
+        interval=interval,
+        p_discovery=p_discovery,
+        p_confirmation=p_confirmation,
         passed_discovery=True,
-        confirmed=False,
-        n_discovery=finding.n_discovery,
-        n_confirmation=finding.n_confirmation,
+        confirmed=confirmed,
+        n_discovery=discovered.n_decks,
+        n_confirmation=n_confirmation,
         reason=reason,
     )
 
 
 def _confirm(discovered: Candidate, p_discovery: float, check: Candidate | None, confirm_p: float, min_decks: int) -> Finding:
     if check is None:
-        base = Finding(
-            discovered.label, discovered.estimate, normal_interval(discovered.estimate, discovered.se),
-            p_discovery, None, True, False, discovered.n_decks, 0,
-        )  # fmt: skip
-        return _unconfirmed(base, "no confirmation-half candidate for this label")
+        return _finding(
+            discovered,
+            label=discovered.label,
+            estimate=discovered.estimate,
+            interval=normal_interval(discovered.estimate, discovered.se),
+            p_discovery=p_discovery,
+            p_confirmation=None,
+            confirmed=False,
+            n_confirmation=0,
+            reason="no confirmation-half candidate for this label",
+        )
     p_confirmation = one_sided_p(check.estimate, check.se, 1 if discovered.estimate > 0 else -1)
-    base = Finding(
-        check.label, check.estimate, normal_interval(check.estimate, check.se),
-        p_discovery, p_confirmation, True, False, discovered.n_decks, check.n_decks,
-    )  # fmt: skip
+    outcome = {
+        "label": check.label,
+        "estimate": check.estimate,
+        "interval": normal_interval(check.estimate, check.se),
+        "p_discovery": p_discovery,
+        "p_confirmation": p_confirmation,
+        "n_confirmation": check.n_decks,
+    }
     if check.n_decks < min_decks:
-        return _unconfirmed(base, f"fewer than {min_decks} decks in the confirmation half")
+        return _finding(discovered, confirmed=False, reason=f"fewer than {min_decks} decks in the confirmation half", **outcome)
     if (discovered.estimate > 0) != (check.estimate > 0):
-        return _unconfirmed(base, "the confirmation half has the opposite sign")
+        return _finding(discovered, confirmed=False, reason="the confirmation half has the opposite sign", **outcome)
     if p_confirmation > confirm_p:
-        return _unconfirmed(base, f"confirmation p-value {p_confirmation:.3f} above {confirm_p}")
-    return Finding(
-        check.label, check.estimate, normal_interval(check.estimate, check.se),
-        p_discovery, p_confirmation, True, True, discovered.n_decks, check.n_decks,
-    )
+        return _finding(
+            discovered, confirmed=False, reason=f"confirmation p-value {p_confirmation:.3f} above {confirm_p}", **outcome
+        )
+    return _finding(discovered, confirmed=True, **outcome)
 
 
 def guard(

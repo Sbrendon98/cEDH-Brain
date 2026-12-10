@@ -47,3 +47,19 @@ def test_field_combos_makes_one_request_then_uses_the_cache(tmp_path):
     rest = field_combos(field, tmp_path, fetch)
     assert len(calls) == 1  # the second call is a cache read
     assert rest.included == report.included
+
+
+def test_the_pool_deck_puts_the_commander_once(tmp_path):
+    import json
+
+    field = sample_field()
+    calls = []
+
+    def fetch(url, headers, body=None):
+        calls.append(body)
+        return COMBOS.read_bytes()
+
+    field_combos(field, tmp_path, fetch)
+    body = json.loads(calls[0])
+    (commander,) = body["commanders"]
+    assert commander["card"] == KINNAN and commander["quantity"] == 1

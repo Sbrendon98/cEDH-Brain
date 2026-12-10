@@ -277,3 +277,37 @@ def test_a_confirmed_finding_has_a_finite_confirmation_p_value():
     (finding,) = result.findings
     assert finding.p_confirmation is not None and math.isfinite(finding.p_confirmation)
     assert finding.p_confirmation < 0.05
+
+
+def test_an_unconfirmed_finding_still_records_that_it_passed_discovery():
+    result = guard("pairs", [candidate("Lucky", 6 * 0.02)], [candidate("Lucky", 0.2 * 0.02)])
+    (finding,) = result.unconfirmed
+    assert finding.passed_discovery is True and finding.confirmed is False
+    assert finding.p_confirmation is not None
+
+
+def test_the_discovery_numbers_of_a_finding_without_confirmation_are_kept():
+    result = guard("pairs", [candidate("Gone", 0.10, n=77)], [candidate("Other", 0.10)])
+    (finding,) = result.unconfirmed
+    assert finding.passed_discovery is True and finding.confirmed is False
+    assert (finding.n_discovery, finding.n_confirmation) == (77, 0)
+
+
+def test_a_confirmed_finding_passed_discovery():
+    result = guard("pairs", [candidate("Real", 0.10)], [candidate("Real", 0.10)])
+    (finding,) = result.findings
+    assert finding.passed_discovery is True and finding.confirmed is True
+
+
+def test_a_zero_discovery_estimate_takes_its_direction_from_the_confirmation_sign():
+    # q = 1 lets an estimate of exactly 0 pass BH; the confirmation estimate is negative, so the sign agrees
+    # and the one-sided p-value must use the negative direction
+    result = guard("pairs", [candidate("Zero", 0.0)], [candidate("Zero", -0.1)], q=1.0)
+    (finding,) = result.findings
+    assert finding.confirmed is True and finding.p_confirmation < 0.05
+
+
+def test_a_zero_confirmation_estimate_is_the_opposite_sign_not_a_confirmation():
+    result = guard("pairs", [candidate("Zero", 0.1)], [candidate("Zero", 0.0)], q=1.0)
+    (finding,) = result.unconfirmed
+    assert finding.reason == "the confirmation half has the opposite sign"

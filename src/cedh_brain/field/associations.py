@@ -118,7 +118,8 @@ def lift(both: int, only_a: int, only_b: int, size: int) -> float:
 
 
 def _pair_row(a: str, b: str, bits: dict[str, int], size: int, min_both: int) -> PairAssociation | None:
-    a_bits, b_bits = bits.get(a, 0), bits.get(b, 0)
+    # both cards are eligible in this half (a non-zero deck count), so each has an entry in ``bits``
+    a_bits, b_bits = bits[a], bits[b]
     both = (a_bits & b_bits).bit_count()
     if both < min_both:
         return None
@@ -219,7 +220,8 @@ def _combo_side(field, keys, positions, running, cut, support):
     """One half's difference; ``support`` is the smaller side's deck count inside that half."""
     with_items, without_items = _combo_items(field, positions, keys, running, cut)
     difference_ = difference(with_items, without_items)
-    if difference_.delta is None or difference_.se is None or difference_.se <= 0:
+    # ``difference`` sets delta and se together (both None or both numbers), so one None check is enough
+    if difference_.delta is None or difference_.se <= 0:
         return None
     return Candidate("", difference_.delta, difference_.se, support), difference_
 

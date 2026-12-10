@@ -35,3 +35,30 @@ def test_pasted_text_and_links_pass_through_and_stdin_is_read(monkeypatch):
 def test_print_report_is_byte_identical_to_the_scripts_old_output(capsys):
     print_report(FakeReport())
     assert capsys.readouterr().out == "== Field [exact] ==\na: 1\nb: 2\n\nCredit one\nCredit two\n"
+
+
+def test_a_stat_error_reports_its_strerror(monkeypatch):
+    import errno
+
+    def broken(path):
+        raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr("cedh_brain.cli.os.stat", broken)
+    with pytest.raises(SourceError) as error:
+        read_source("/some/file")
+    assert str(error.value) == "cannot read /some/file: Permission denied"
+
+
+def test_a_read_error_reports_its_strerror(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    path = tmp_path / "f.txt"
+    path.write_text("1 Sol Ring\n")
+
+    def broken(self, encoding=None):
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(Path, "read_text", broken)
+    with pytest.raises(SourceError) as error:
+        read_source(str(path))
+    assert str(error.value) == f"cannot read {path}: Input/output error"

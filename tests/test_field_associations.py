@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import math
 import random
@@ -18,6 +19,7 @@ from cedh_brain.field.associations import (
     log_odds_se,
     staple_cards,
 )
+from cedh_brain.field.estimates import Ratio
 from cedh_brain.field.field import CommanderField, build_field
 from cedh_brain.field.safeguards import split_by_tournament
 from cedh_brain.snapshot import Snapshot
@@ -172,7 +174,8 @@ def combo_entries(seed=2, decks=2000, games=40):
         cards = {"Za", "Zb"} if i % 20 == 0 else ({"Wa", "Wb"} if i % 20 == 1 else {"Filler"})
         chance = 0.30 + (0.12 if i % 20 == 0 else 0.0)
         wins = sum(rng.random() < chance for _ in range(games))
-        entries.append(entry(i, cards, wins, games, cut=rng.random() < 0.2, player=f"p{i}", tid=f"t{i // 10}"))
+        cut_chance = 0.5 if i % 20 == 0 else 0.2  # Z decks also cut far more often, so both statistics confirm
+        entries.append(entry(i, cards, wins, games, cut=rng.random() < cut_chance, player=f"p{i}", tid=f"t{i // 10}"))
     return field_of(entries)
 
 
@@ -191,11 +194,13 @@ def test_a_planted_combo_is_confirmed_and_its_deck_count_is_hand_counted():
     assert not any("Wb" in label for label in labels)
     z = next(detail for detail in result.details if detail.combo_id == "z")
     assert isinstance(z, ComboAssociation) and z.decks_running == 100 and z.share == pytest.approx(0.05)
-    assert z.win_confirmed is True and z.win_difference is not None
+    assert z.win_confirmed is True and z.cut_confirmed is True
     win, interval = z.win_difference
     assert win > 0 and interval[0] > 0
-    # two combos x two statistics (win rate and top cut): four tests
-    assert result.tests_run == 4
+    cut, cut_interval = z.cut_difference
+    assert cut > 0 and cut_interval[0] > 0
+    # two combos x two statistics (win rate and top cut): four tests, the planted one confirmed on both
+    assert result.tests_run == 4 and result.passed_discovery == 2 and result.confirmed == 2
 
 
 def test_a_combo_with_too_few_decks_not_running_it_is_skipped_with_a_reason():
@@ -434,3 +439,266 @@ def test_a_confirmed_pairs_reason_quotes_the_confirmation_half_it_reports():
     row = next(item for item in result.details if (item.a, item.b) == ("X", "Y") and item.half == "confirmation")
     assert f"lift {row.lift:.2f}" in x_y.reason  # 1.55 in confirmation, 1.77 in discovery
     assert f"lift {row.lift:.2f}" != "lift 1.77"
+
+
+# ---- pins for the mutation gate (unit level)
+
+
+def _pair(label_a="A", label_b="B", *, half="confirmation", lift=1.0, both=10, only_a=5, only_b=5, neither=80):
+    from cedh_brain.field.associations import PairAssociation
+
+    return PairAssociation(label_a, label_b, both, only_a, only_b, neither, 0.0, 0.1, lift, half=half)
+
+
+def test_pair_min_both_is_inclusive_at_the_table_level():
+    from cedh_brain.field.associations import _pair_row
+
+    bits = {"a": 0b111, "b": 0b111}  # both = 3
+    assert _pair_row("a", "b", bits, 10, min_both=3) is not None
+    assert _pair_row("a", "b", bits, 10, min_both=4) is None
+
+
+def test_lift_exactly_one_is_worded_as_more_often():
+    from cedh_brain.field.associations import _pair_reason
+
+    assert "appear together more often" in _pair_reason(_pair(lift=1.0))
+    assert "appear together less often" in _pair_reason(_pair(lift=0.999))
+
+
+def test_eligible_cards_use_their_own_half_counts_and_an_inclusive_rate():
+    from cedh_brain.field.associations import _eligible
+
+    entries = [entry(0, {"Only"}, 2, 5)] + [entry(i, set(), 2, 5) for i in range(1, 20)]
+    # one deck in twenty is 0.05: below 0.10 and out
+    assert _eligible(entries, list(range(20)), 0.10) == []
+    # one deck in ten is exactly 0.10: included (inclusive comparison)
+    assert _eligible(entries[:10], list(range(10)), 0.10) == ["Only"]
+
+
+def test_combo_items_add_draws_and_losses_and_skip_unknown_or_empty_records():
+    from cedh_brain.field.associations import _combo_items
+
+    field = field_of([
+        entry(0, {"A"}, 1, 5, player="p0"),
+        entry(1, {"A"}, 0, 0, player="p1"),
+        entry(2, {"A"}, 0, 0, record=False, player="p2"),
+    ])  # fmt: skip
+    field = dataclasses.replace(
+        field, entries=(dataclasses.replace(field.entries[0], draws=2, losses=2), field.entries[1], field.entries[2])
+    )
+    with_items, without_items = _combo_items(field, list(range(3)), ["k0", "k1", "k2"], {0, 1, 2}, cut=False)
+    assert with_items == [("k0", 1, 5)]  # 1 + 2 + 2 games; the 0-game and unknown records add nothing
+    assert without_items == []
+
+
+def test_a_single_game_record_is_a_combo_item():
+    from cedh_brain.field.associations import _combo_items
+
+    field = field_of([entry(0, {"A"}, 1, 1, player="p0")])
+    with_items, _ = _combo_items(field, [0], ["k"], {0}, cut=False)
+    assert with_items == [("k", 1, 1)]
+
+
+def test_combo_side_is_none_without_a_difference_or_without_spread():
+    from cedh_brain.field.associations import _combo_side
+
+    one_cluster = field_of([entry(0, {"A"}, 1, 5, player="same"), entry(1, {"A"}, 2, 5, player="same")])
+    assert _combo_side(one_cluster, ["k", "k"], [0, 1], {0, 1}, False, 5) is None
+    flat = field_of([entry(0, {"A"}, 2, 5, player="p0"), entry(1, set(), 2, 5, player="p1")])
+    assert _combo_side(flat, ["k0", "k1"], [0, 1], {0}, False, 5) is None  # each side one cluster
+    # two clusters on each side, every deck 2 of 5: the difference is exactly 0 with zero variance
+    spread = field_of([entry(i, {"A"} if i % 2 == 0 else set(), 2, 5, player=f"p{i}") for i in range(4)])
+    assert _combo_side(spread, [f"k{i}" for i in range(4)], [0, 1, 2, 3], {0, 2}, False, 2) is None
+
+
+def test_combo_skip_note_needs_exactly_the_minimums_on_both_sides():
+    from cedh_brain.field.associations import _combo_skip_note
+
+    assert _combo_skip_note(set(range(20)), 40, ("A",), {"A"}, 20, 20) is None
+    assert "only 19 of 40" in _combo_skip_note(set(range(19)), 40, ("A",), {"A"}, 20, 20)
+    # 20 running but only 19 not: the not-side minimum is inclusive too
+    assert "only 21 of 40" in _combo_skip_note(set(range(21)), 40, ("A",), {"A"}, 20, 20)
+
+
+def test_combo_half_support_is_the_smaller_side_of_that_half():
+    from cedh_brain.field.associations import _combo_half
+
+    field = field_of([entry(i, {"A"}, i % 4, 5, player=f"p{i}") for i in range(100)])
+    keys = [f"k{i}" for i in range(100)]
+    bucket = []
+    running = set(range(60))  # 60 of 100: support is 40, not 160
+    span = _combo_half(field, keys, list(range(100)), running, False, "win", "z", "A", bucket)
+    assert span is not None and bucket[0].n_decks == 40
+
+
+def test_combo_skipped_detail_share_divides_by_the_field_size():
+    result = combo_associations(
+        field_of([entry(i, {"Za", "Zb"} if i < 20 else {"Filler"}, 2, 5, player=f"p{i}") for i in range(30)]),
+        ComboReport(included=(Combo("z", ("Za", "Zb")),), almost_included=(), retrieved_at="x"),
+    )
+    (detail,) = result.details
+    assert detail.decks_running == 20 and detail.share == pytest.approx(20 / 30)
+
+
+def test_the_cut_difference_uses_cut_outcomes_not_win_records():
+    result = combo_associations(combo_entries(), combos_report())
+    z = next(detail for detail in result.details if detail.combo_id == "z")
+    assert 0.25 < z.cut_difference[0] < 0.35  # planted cut rate 0.5 against 0.2
+    assert 0.10 < z.win_difference[0] < 0.18  # planted win rate +12 points
+
+
+def test_the_cut_family_gets_the_confirmation_bucket(monkeypatch):
+    import cedh_brain.field.associations as module
+    from cedh_brain.field.safeguards import FamilyResult
+
+    fields = unequal_halves_field()
+    calls = {}
+
+    def fake_guard(family, discovery, confirmation, **kwargs):
+        calls[family] = ([c.n_decks for c in confirmation], [c.n_decks for c in discovery])
+        return FamilyResult(family, len(discovery), 0, 0, (), (), ())
+
+    monkeypatch.setattr(module, "guard", fake_guard)
+    combo_associations(fields, ComboReport(included=(Combo("z", ("Za", "Zb")),), almost_included=(), retrieved_at="x"))
+    for family in ("combo win rate", "combo top cut"):
+        confirmation, discovery = calls[family]
+        assert confirmation and min(confirmation) >= 20  # the confirmation half's support is 60
+        assert discovery == []  # the discovery half has no non-running decks, so it produces no candidate
+
+
+def test_combo_row_records_the_last_halfs_span_and_uses_cut_items_for_the_cut_tag(monkeypatch):
+    import cedh_brain.field.associations as module
+
+    field = field_of([entry(i, {"A"}, i % 4, 5, cut=i % 2 == 0, player=f"p{i}") for i in range(40)])
+    keys = [f"k{i}" for i in range(40)]
+    values = [(0.1, (0.0, 0.2)), (0.3, (0.2, 0.4)), None, None]
+    monkeypatch.setattr(module, "_combo_half", lambda *args, **kwargs: values.pop(0))
+    buckets = {"win": ([], []), "cut": ([], [])}
+    row = module._combo_row(field, keys, ([list(range(20))], [list(range(20, 40))]), set(range(40)),
+                            Combo("z", ("A",)), "A", buckets)  # fmt: skip
+    assert row.win_difference == (0.3, (0.2, 0.4))  # the confirmation half, the last span found
+    assert row.cut_difference is None
+
+
+def test_mark_confirmed_reads_the_id_after_the_tag_for_both_statistics():
+    from cedh_brain.field.associations import _mark_confirmed
+
+    detail = ComboAssociation("z", ("A", "B"), 30, 0.3)
+    marked = _mark_confirmed([detail], {"cut: z: B + A"})
+    assert marked[0].cut_confirmed is True and marked[0].win_confirmed is False
+
+
+def unequal_halves_field():
+    """Two discovery tournaments of five decks and thirty confirmation ones of five; the combo is everywhere in
+    discovery (support 0) and in 60 of the 150 confirmation decks (support 60)."""
+    ids = [f"h{k}" for k in range(100)]
+    discovery, confirmation = split_by_tournament(ids)
+    discovery_tids = sorted(discovery)[:2]
+    confirmation_tids = sorted(confirmation)[:30]
+    entries = []
+    for index, tid in enumerate(discovery_tids):
+        for j in range(5):
+            entries.append(entry(index * 5 + j, {"Za", "Zb"}, 2, 5, cut=j % 2 == 0, player=f"d{index}{j}", tid=tid))
+    for index, tid in enumerate(confirmation_tids):
+        for j in range(5):
+            position = 1000 + index * 5 + j
+            cards = {"Za", "Zb"} if position % 5 < 2 else {"Filler"}
+            entries.append(entry(position, cards, position % 6, 5, cut=position % 3 == 0, player=f"c{position}", tid=tid))
+    return field_of(entries)
+
+
+def test_a_combo_with_unequal_halves_tests_only_its_discovery_half():
+    # discovery: two tournaments of five decks, all running the combo (support 0). confirmation: 30 tournaments of
+    # five decks, 60 running (support 60). The discovery candidate cannot run, so tests_run is 0; using the
+    # confirmation bucket as discovery would report 2.
+    ids = [f"h{k}" for k in range(100)]
+    discovery, confirmation = split_by_tournament(ids)
+    discovery_tids = sorted(discovery)[:2]
+    confirmation_tids = sorted(confirmation)[:30]
+    entries = []
+    for index, tid in enumerate(discovery_tids):
+        for j in range(5):
+            entries.append(entry(index * 5 + j, {"Za", "Zb"}, 2, 5, cut=j % 2 == 0, player=f"d{index}{j}", tid=tid))
+    for index, tid in enumerate(confirmation_tids):
+        for j in range(5):
+            position = 1000 + index * 5 + j
+            cards = {"Za", "Zb"} if position % 5 < 2 else {"Filler"}
+            entries.append(entry(position, cards, position % 6, 5, cut=position % 3 == 0, player=f"c{position}", tid=tid))
+    result = combo_associations(
+        field_of(entries), ComboReport(included=(Combo("z", ("Za", "Zb")),), almost_included=(), retrieved_at="x")
+    )
+    assert result.tests_run == 0 and result.confirmed == 0
+
+
+def test_jaccard_and_interval_helpers():
+    from cedh_brain.field.associations import _interval, _jaccard
+
+    assert _jaccard(frozenset({"a", "b"}), frozenset({"b", "c"})) == pytest.approx(1 / 3)
+    assert _jaccard(frozenset(), frozenset()) == 0.0
+    assert _interval(Ratio(None, 0.01, 0, 1, 2)) is None
+    assert _interval(Ratio(0.5, None, 1, 1, 2)) is None
+    assert _interval(Ratio(0.5, 0.01, 1, 1, 2)) == pytest.approx((0.304, 0.696), abs=1e-3)
+
+
+def test_build_games_add_draws_and_losses():
+    from cedh_brain.field.associations import _build_ratios
+
+    field = field_of([
+        entry(0, {"A"}, 1, 5, cut=True, player="p0"),
+        entry(1, {"A"}, 2, 5, cut=True, player="p1"),
+    ])  # fmt: skip
+    field = dataclasses.replace(
+        field,
+        entries=(
+            dataclasses.replace(field.entries[0], draws=2, losses=2),
+            dataclasses.replace(field.entries[1], draws=0, losses=3),
+        ),
+    )
+    win_rate, cut_rate, games, cuts = _build_ratios(field, [0, 1], ["k0", "k1"])
+    assert win_rate.value == pytest.approx(3 / 10) and games == 10  # draws and losses are games, not wins
+    assert cut_rate.value == pytest.approx(1.0) and cuts == 2
+
+
+def test_defining_cards_excludes_a_card_below_the_half_difference_and_orders_by_strength():
+    from cedh_brain.field.associations import _defining_cards
+
+    # 10-deck build: card C in 5 of them, 2 elsewhere of 20 decks: 0.5 - 0.1 = 0.4, just under the rule
+    entries = [entry(i, {f"S{k}" for k in range(10)} | ({"C"} if i < 5 else set()), 2, 5, player=f"p{i}")
+               for i in range(10)]
+    entries += [entry(10 + i, {"C"} if i < 2 else set(), 2, 5, player=f"q{i}") for i in range(10)]
+    field = field_of(entries)
+    staples = frozenset()
+    counted = _defining_cards(field, list(range(10)), staples)
+    assert "C" not in counted  # 0.4 is not at least 0.5
+    # all ten S cards are at 1.0 inside and 0.0 in the field, so the difference is 1.0 for each; the top eight
+    # come back strongest first, ties by name
+    assert counted == ("S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7")
+
+
+def test_defining_cards_excludes_a_card_whose_inside_rate_would_only_clear_half_with_a_plus_one():
+    from cedh_brain.field.associations import _defining_cards
+
+    # build of 10 decks; C in 5 of them and in none of 90 outsiders: inside 0.5, field 0.05 -> 0.45, under the rule
+    entries = [entry(i, {"C"} if i < 5 else set(), 2, 5, player=f"p{i}") for i in range(10)]
+    entries += [entry(10 + i, set(), 2, 5, player=f"q{i}") for i in range(90)]
+    assert "C" not in _defining_cards(field_of(entries), list(range(10)), frozenset())
+
+
+def test_defining_cards_returns_the_strongest_first():
+    from cedh_brain.field.associations import _defining_cards
+
+    # 30 build decks; Ck is in the first 19+k of them and in no outsider (120 of them). Inside 0.633..0.933,
+    # field 0.127..0.187, differences 0.507..0.747: all above 0.5, so the strongest eight are C9..C2 in that order.
+    entries = [entry(i, {f"C{k}" for k in range(10) if i < 19 + k}, 2, 5, player=f"p{i}") for i in range(30)]
+    entries += [entry(30 + i, set(), 2, 5, player=f"q{i}") for i in range(120)]
+    cards = _defining_cards(field_of(entries), list(range(30)), frozenset())
+    assert cards == ("C9", "C8", "C7", "C6", "C5", "C4", "C3", "C2")
+
+
+def test_groups_merge_at_exactly_the_similarity_and_not_below():
+    from cedh_brain.field.associations import _groups
+
+    entries = [entry(0, {"a", "b"}, 2, 5, player="p0"), entry(1, {"a", "b", "c", "d"}, 2, 5, player="p1")]
+    groups = _groups(field_of(entries), frozenset(), 0.5)  # |{a,b} & {a,b,c,d}| / 4 = 0.5
+    assert len(groups) == 1
+    assert len(_groups(field_of(entries), frozenset(), 0.51)) == 2

@@ -49,7 +49,8 @@ def _spread(differences: Sequence[tuple[float, float]], weights: list[float], me
 
 
 def _item(delta: float, se: float, mean: float, tau2: float, reason: str | None) -> Shrunk:
-    factor = tau2 / (tau2 + se**2) if tau2 > 0 else 0.0
+    # tau2 comes from max(0, ...) and se is positive, so the division is always defined and tau2 == 0 gives 0.0
+    factor = tau2 / (tau2 + se**2)
     shrunk = mean + factor * (delta - mean)
     half = Z * math.sqrt(factor * se**2)
     return Shrunk(delta, se, shrunk, shrunk - half, shrunk + half, tau2, factor, reason)

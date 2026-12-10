@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import re
 import shutil
@@ -272,3 +273,160 @@ def test_report_percentages_are_cut_toward_zero_like_the_insight_groups():
 
     assert percent(0.2496) == "24.9%"  # never shows the 25.0% threshold it has not reached
     assert percent(0.25) == "25.0%"
+
+
+# ---- pins for the mutation gate
+
+
+def field_with(deck_count, *, draws=0, cut_every=2):
+    return field_of([
+        dataclasses.replace(entry(i, {"X"}, 2, 5, cut=i % cut_every == 0, player=f"p{i}"), draws=draws)
+        for i in range(deck_count)
+    ])  # fmt: skip
+
+
+def report_with(field, deck_cards=(), pairs=None, combos=None, builds=(), groups=None):
+    return RatingReport(
+        commander=KINNAN, field=field, since_days=180, deck_cards=tuple(deck_cards), stats={},
+        groups=groups or insights(field, ()), pairs=pairs, combos=combos, builds=builds, warnings=(),
+        combos_unavailable=None, credits=(),
+    )  # fmt: skip
+
+
+def test_the_field_lines_count_games_and_known_cuts_exactly():
+    report = report_with(field_with(30, draws=1))
+    lines = "\n".join(report._field_lines())
+    assert "decks: 30 (exact)" in lines
+    assert "decks with a known cut: 30 (exact)" in lines  # every entry has a cut outcome (False is known)
+    assert "players: 30 (exact)" in lines
+    assert "games: 180 (exact)" in lines  # 30 decks x (2 wins + 1 draw + 3 losses)
+    assert "no ratings: field too small" not in lines and "weak below 100 decks" in lines
+
+
+def test_thirty_decks_is_exactly_enough_for_the_later_sections():
+    report = report_with(field_with(30))
+    sections = {title: lines for title, _, lines in report.sections()}
+    assert sections["Card ratings"] != ["not enough data (30 decks)"]
+    assert sections["Insights"] != ["not enough data (30 decks)"]
+    assert sections["Associations"] != ["not enough data (30 decks)"]
+    data = report.to_dict()
+    assert data["field"]["too_small"] is False and data["field"]["field_too_small"] is False
+
+
+def test_a_hundred_decks_is_exactly_enough_to_drop_the_weak_warning():
+    report = report_with(field_with(100))
+    lines = "\n".join(report._field_lines())
+    assert "weak below" not in lines
+    data = report.to_dict()
+    assert data["field"]["field_warning"] is None and data["field"]["too_small"] is False
+
+
+def fake_pairs(count):
+    from cedh_brain.field.associations import PairAssociation
+    from cedh_brain.field.safeguards import FamilyResult, Finding
+
+    findings, details = [], []
+    for i in range(count):
+        findings.append(Finding(f"X + P{i}", 1.0 + i / 10, (1.0, 2.0), 0.001, 0.01, True, True, 50, 50))
+        details.append(PairAssociation("X", f"P{i}", 10, 5, 5, 80, 1.0 + i / 10, 0.1, float(i + 1), "confirmation"))
+    return FamilyResult("card pairs", count, count, count, tuple(findings), (), (), details=tuple(details))
+
+
+def test_the_pair_list_stops_at_ten_and_says_how_many_more():
+    eleven = report_with(field_with(30), ("X",), pairs=fake_pairs(11))
+    lines = eleven._association_lines()
+    assert sum(" lift " in line for line in lines) == 10
+    assert "  and 1 more" in lines
+    ten = report_with(field_with(30), ("X",), pairs=fake_pairs(10))
+    assert not any("more" in line for line in ten._association_lines())
+
+
+def test_the_combo_line_names_its_statistic_and_sample_and_whether_the_deck_runs_it():
+    from cedh_brain.field.associations import ComboAssociation
+    from cedh_brain.field.safeguards import FamilyResult, Finding
+
+    finding = Finding("win: z: A + B", 0.1, (0.05, 0.2), 0.001, 0.01, True, True, 60, 60)
+    detail = ComboAssociation("z", ("A", "B"), 60, 0.6)
+    combos = FamilyResult("combo win rate / combo top cut", 2, 1, 1, (finding,), (), (), details=(detail,))
+    lines = report_with(field_with(30), ("A", "B"), combos=combos)._combo_lines()
+    assert lines == ["  A + B: win rate +0.100 (estimate, 60 decks) - this deck runs it"]
+    missing = report_with(field_with(30), ("A",), combos=combos)._combo_lines()
+    assert "this deck does not run it" in missing[0]
+    # a deck exactly equal to the pieces (the commander included) still runs it
+    equal = ComboAssociation("z", ("A", KINNAN), 60, 0.6)
+    commander_finding = Finding("win: z: A + Kinnan, Bonder Prodigy", 0.1, (0.0, 0.2), 0, 0.01, True, True, 60, 60)
+    equal_combos = FamilyResult("combo", 2, 1, 1, (commander_finding,), (), (), details=(equal,))
+    assert "this deck runs it" in report_with(field_with(30), ("A",), combos=equal_combos)._combo_lines()[0]
+
+
+def test_build_lines_show_the_defining_cards_not_a_placeholder():
+    entries = [entry(i, {"A1", "A2", "A3", "A4", "A5"}, 2, 5, player=f"p{i}") for i in range(30)]
+    entries += [entry(30 + i, {"B1", "B2", "B3", "B4", "B5"}, 2, 5, player=f"q{i}") for i in range(30)]
+    field = field_of(entries)
+    lines = "\n".join(report_with(field, ("B1",), builds=builds(field))._association_lines())
+    assert "non-staple cards: A1, A2, A3, A4, A5" in lines
+    assert "no defining cards" not in lines
+
+
+def test_rate_and_pair_line_formatting_order_the_interval_low_to_high():
+    from cedh_brain.field.rating_report import _pair_line, _rate
+    from cedh_brain.field.safeguards import Finding
+
+    assert _rate(0.25, (0.1, 0.4), 10, "games") == "25.0% (likely 10.0% to 40.0%), 10 games"
+    assert _rate(None, None, 10, "games") == "n/a (10 games)"
+    finding = Finding("A + B", 1.0, (1.5, 2.5), 0.1, 0.2, True, True, 10, 10)
+    assert "1.50 to 2.50 on the lift scale" in _pair_line(finding, None)
+
+
+def test_finding_dict_keeps_the_interval_bounds_in_order():
+    from cedh_brain.field.rating_report import _finding_dict
+    from cedh_brain.field.safeguards import Finding
+
+    entry = _finding_dict(Finding("A", 1.0, (0.004, 0.008), 0.1, 0.2, True, True, 10, 10))
+    assert entry["interval"] == [0.004, 0.008]
+
+
+def test_the_family_dicts_are_none_without_a_family():
+    from cedh_brain.field.rating_report import _combo_family_dict, _pair_family_dict
+
+    report = report_with(field_with(30))
+    assert _pair_family_dict(report) is None and _combo_family_dict(report) is None
+
+
+def test_the_combo_dict_marks_a_deck_that_exactly_holds_the_pieces():
+    from cedh_brain.field.associations import ComboAssociation
+    from cedh_brain.field.rating_report import _combo_family_dict
+    from cedh_brain.field.safeguards import FamilyResult, Finding
+
+    finding = Finding("win: z: A + Kinnan, Bonder Prodigy", 0.1, (0.0, 0.2), 0, 0.01, True, True, 60, 60)
+    detail = ComboAssociation("z", ("A", KINNAN), 60, 0.6)
+    combos = FamilyResult("combo", 2, 1, 1, (finding,), (), (), details=(detail,))
+    report = report_with(field_with(30), ("A",), combos=combos)
+    assert _combo_family_dict(report)["findings"][0]["deck_runs_it"] is True
+
+
+def test_the_dict_counts_known_cuts_and_games_exactly():
+    data = report_with(field_with(30, draws=1)).to_dict()
+    assert data["field"]["decks_with_known_cut"] == 30
+    assert data["field"]["games"] == 180
+
+
+def test_refresh_combos_defaults_to_false_and_reuses_the_cache(tmp_paths):
+    calls = []
+
+    def fetch(url, headers, body=None):
+        calls.append(1)
+        return COMBOS.read_bytes()
+
+    report_of(fetch=fetch, tmp_path=tmp_paths)
+    report_of(fetch=fetch, tmp_path=tmp_paths)
+    assert len(calls) == 1
+
+
+def test_a_thirty_deck_field_still_runs_the_association_families(tmp_paths):
+    standings = tuple(
+        Standing(f"p{i}", f"p{i}", 2, 0, 3, ("Kinnan, Bonder Prodigy",), (("X", None, 99),)) for i in range(30)
+    )
+    snapshot = Snapshot(Path("unused.jsonl.gz"), [Tournament("t1", "thirty", NOW, 0, standings, frozenset(), True)])
+    report = rating_report(RATED_TEXT, snapshot, small_store(), tmp_paths / "combos", combo_fetch)
+    assert report.pairs is not None and report.builds
