@@ -1,0 +1,137 @@
+from pathlib import Path
+
+import pytest
+
+from cedh_brain.field.elsewhere import package_elsewhere
+from cedh_brain.field.field import build_field
+from cedh_brain.field.package import analyse_package
+from cedh_brain.snapshot import Snapshot, Standing, Tournament
+
+PAIRS = Path(__file__).parent / "fixtures" / "field" / "pairs-sample.jsonl.gz"
+THRASIOS = "Thrasios, Triton Hero"
+TYMNA = "Tymna the Weaver"
+KRAUM = "Kraum, Ludevic's Opus"
+YOSHIMARU = "Yoshimaru, Ever Faithful"
+TAYAM = "Tayam, Luminous Enigma"
+TITHE = "Smothering Tithe"
+
+
+@pytest.fixture(scope="module")
+def pairs():
+    return Snapshot(PAIRS)
+
+
+def test_the_pair_fixture_lists_the_other_pairs_that_play_the_card_and_not_the_home_pair(pairs):
+    result = package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA})
+    labels = [row.label for row in result.rows]
+    assert labels == [f"{KRAUM} / {TYMNA}", f"{THRASIOS} / {YOSHIMARU}"]
+    assert all(row.label != f"{THRASIOS} / {TYMNA}" for row in result.rows)
+
+
+def test_the_counts_are_the_matching_and_all_decks_of_each_pair(pairs):
+    rows = {row.label: row for row in package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA}).rows}
+    kraum, yoshimaru = rows[f"{KRAUM} / {TYMNA}"], rows[f"{THRASIOS} / {YOSHIMARU}"]
+    assert (kraum.decks, kraum.field_decks, kraum.play_rate) == (62, 68, 62 / 68)
+    assert (yoshimaru.decks, yoshimaru.field_decks, yoshimaru.play_rate) == (13, 14, 13 / 14)
+
+
+def test_a_pair_with_no_matching_deck_is_absent(pairs):
+    labels = [row.label for row in package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA}).rows]
+    assert all(TAYAM not in label for label in labels)
+
+
+def test_each_row_is_the_same_comparison_as_the_in_field_package_analysis(pairs):
+    row = next(
+        r for r in package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA}).rows if r.label.startswith(KRAUM)
+    )
+    own = analyse_package(build_field(pairs, {KRAUM, TYMNA}, since_days=None), include=[TITHE])
+    assert row.decks == own.decks and row.players == own.players
+    assert row.win == own.win and row.conversion == own.conversion
+    assert row.evidence == own.evidence
+
+
+def test_the_reason_no_pooled_average_is_stated(pairs):
+    result = package_elsewhere(pairs, [TITHE], [], None, None, {THRASIOS, TYMNA})
+    assert "pool" in result.reason and "commander" in result.reason
+
+
+def test_a_card_of_the_home_commander_cannot_be_in_the_package(pairs):
+    with pytest.raises(ValueError, match="commander"):
+        package_elsewhere(pairs, [TYMNA], [], None, None, {THRASIOS, TYMNA})
+
+
+def test_a_bare_string_home_is_refused(pairs):
+    with pytest.raises(TypeError):
+        package_elsewhere(pairs, [TITHE], [], None, None, THRASIOS)
+
+
+NOW = 1_800_000_000
+HOME = "Home Commander"
+ONE = "Other One"
+TWO = "Other Two"
+
+
+def deck(*names):
+    """A complete 100-card list: the named cards once each, Forest for the rest."""
+    return tuple((name, None, 1) for name in names) + (("Forest", None, 99 - len(names)),)
+
+
+def seat(player, commander, *names):
+    return Standing(player, player, 1, 0, 2, (commander,), deck(*names))
+
+
+def event(tid, standings, *, days_ago=0):
+    return Tournament(tid, tid, NOW - days_ago * 86_400, 0, tuple(standings), frozenset(), True)
+
+
+def hand_built(*tournaments):
+    return Snapshot(Path("unused.jsonl.gz"), tournaments)
+
+
+def test_a_set_with_one_player_on_a_side_has_a_point_value_and_no_difference():
+    snap = hand_built(
+        event(
+            "t",
+            [
+                seat("a", ONE, "Card X"),
+                seat("b", ONE, "Card X"),
+                seat("c", ONE),
+                seat("f", ONE),
+                seat("d", TWO, "Card X"),
+                seat("e", TWO),
+            ],
+        )
+    )
+    rows = {row.label: row for row in package_elsewhere(snap, ["Card X"], [], None, None, {HOME}).rows}
+    lone = rows[TWO]
+    assert (lone.decks, lone.players, lone.field_decks) == (1, 1, 2)
+    assert lone.win.delta is None and lone.conversion.delta is None
+    assert lone.win.with_.value is not None and lone.conversion.with_.value is None
+    assert rows[ONE].win.delta is not None and rows[ONE].win.rest.players == 2
+
+
+def test_the_home_set_is_left_out_even_when_it_holds_the_package():
+    snap = hand_built(event("t", [seat("a", HOME, "Card X"), seat("b", ONE, "Card X"), seat("c", ONE)]))
+    result = package_elsewhere(snap, ["Card X"], [], None, None, {HOME})
+    assert [row.label for row in result.rows] == [ONE]
+
+
+def test_a_commander_of_another_set_held_by_all_its_decks_matches_all_of_them():
+    snap = hand_built(event("t", [seat("a", ONE, "Card X"), seat("b", TWO), seat("c", TWO, "Card X")]))
+    rows = {row.label: row for row in package_elsewhere(snap, [TWO], [], None, None, {HOME}).rows}
+    assert rows[TWO].decks == 2 and rows[TWO].field_decks == 2 and rows[TWO].play_rate == 1.0
+    assert rows[TWO].win.rest.numerator == 0 and rows[TWO].win.delta is None
+
+
+def test_a_set_whose_only_deck_is_excluded_by_the_package_is_absent():
+    snap = hand_built(event("t", [seat("a", ONE, "Card X"), seat("b", ONE, "Card X"), seat("c", TWO)]))
+    assert [row.label for row in package_elsewhere(snap, [], ["Card X"], None, None, {HOME}).rows] == [TWO]
+
+
+def test_min_players_drops_the_small_tournaments_before_any_set_is_counted():
+    snap = hand_built(
+        event("small", [seat("a", ONE, "Card X"), seat("b", ONE)]),
+        event("big", [seat("c", TWO, "Card X"), seat("d", TWO), seat("e", TWO), seat("f", TWO)]),
+    )
+    rows = package_elsewhere(snap, ["Card X"], [], None, 3, {HOME}).rows
+    assert [row.label for row in rows] == [TWO]
