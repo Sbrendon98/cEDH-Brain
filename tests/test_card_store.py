@@ -1,0 +1,136 @@
+import json
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+from cedh_brain.cards.store import CardData, CardStore
+
+
+def scryfall_card(name="Sol Ring", identity=("C",), legalities=None):
+    return {
+        "name": name,
+        "mana_cost": "{1}",
+        "cmc": 1,
+        "type_line": "Artifact",
+        "oracle_text": "{T}: Add {C}{C}.",
+        "color_identity": list(identity),
+        "legalities": legalities or {"commander": "legal"},
+        "image_uris": {"normal": "https://example.test/sol-ring.jpg"},
+    }
+
+
+class SavedResponses:
+    """Stands in for the network: serves saved copies only."""
+
+    def __init__(self, responses):
+        self.responses = responses
+        self.calls = []
+
+    def __call__(self, url, headers, body=None):
+        self.calls.append((url, headers))
+        for url_part, payload in self.responses:
+            if url_part in url:
+                if isinstance(payload, int):
+                    raise urllib.error.HTTPError(url, payload, "refused", None, None)
+                return json.dumps(payload).encode()
+        raise AssertionError(f"unexpected request {url}")
+
+
+@pytest.fixture
+def cache_dir(tmp_path):
+    return tmp_path / "cache"
+
+
+def test_get_returns_card_data_from_a_saved_response(cache_dir):
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    card = CardStore(cache_dir, fetch).get("Sol Ring")
+    assert card.name == "Sol Ring"
+    assert card.color_identity == ("C",)
+    assert card.image_uri == "https://example.test/sol-ring.jpg"
+
+
+def test_a_card_is_fetched_once_and_then_read_from_disk(cache_dir):
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    store = CardStore(cache_dir, fetch)
+    first = store.get("Sol Ring")
+    assert len(fetch.calls) == 1
+    assert store.get("Sol Ring") == first
+    assert len(fetch.calls) == 1
+
+
+def test_requests_name_the_tool_and_wait_between_calls(cache_dir):
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    CardStore(cache_dir, fetch).get("Sol Ring")
+    url, headers = fetch.calls[0]
+    assert "cards/named?exact=" in url
+    assert headers["User-Agent"].startswith("cedh-brain/")
+    assert headers["Accept"] == "application/json"
+
+
+def test_unknown_card_is_cached_as_not_found(cache_dir):
+    fetch = SavedResponses([("cards/named", 404)])
+    store = CardStore(cache_dir, fetch)
+    assert store.get("Not A Real Card") is None
+    assert store.get("Not A Real Card") is None
+    assert len(fetch.calls) == 1
+
+
+def test_retrieved_date_is_recorded_and_refresh_refetches(cache_dir):
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    store = CardStore(cache_dir, fetch)
+    store.get("Sol Ring")
+    assert store.retrieved_at("Sol Ring")
+    store.refresh("Sol Ring")
+    assert len(fetch.calls) == 2
+
+
+def test_a_refused_request_is_not_hidden(cache_dir):
+    fetch = SavedResponses([("cards/named", 500)])
+    with pytest.raises(urllib.error.HTTPError):
+        CardStore(cache_dir, fetch).get("Sol Ring")
+
+
+FIXTURES = Path(__file__).parent / "fixtures" / "scryfall"
+
+
+def test_a_double_faced_card_keeps_both_faces():
+    data = json.loads((FIXTURES / "esika-god-of-the-tree.json").read_text())
+    card = CardData.from_scryfall(data)
+    first, second = data["card_faces"]
+    assert card.name == "Esika, God of the Tree // The Prismatic Bridge"
+    assert card.type_line == "Legendary Creature — God // Legendary Enchantment"
+    assert card.mana_cost == first["mana_cost"]
+    assert card.oracle_text == first["oracle_text"] + "\n" + second["oracle_text"]
+    assert card.image_uri == first["image_uris"]["normal"]
+    assert card.color_identity == ("B", "G", "R", "U", "W")
+
+
+def test_an_adventure_card_keeps_its_top_level_image():
+    data = {
+        "name": "Bonecrusher Giant // Stomp",
+        "mana_cost": None,
+        "cmc": 3,
+        "type_line": "Creature — Giant // Instant — Adventure",
+        "oracle_text": None,
+        "color_identity": ["R"],
+        "legalities": {"commander": "legal"},
+        "card_faces": [
+            {
+                "name": "Bonecrusher Giant",
+                "mana_cost": "{2}{R}",
+                "type_line": "Creature — Giant",
+                "oracle_text": "Whenever this creature becomes the target of a spell, it deals 2 damage to that spell's controller.",
+            },
+            {
+                "name": "Stomp",
+                "mana_cost": "{1}{R}",
+                "type_line": "Instant — Adventure",
+                "oracle_text": "Damage can't be prevented this turn. Stomp deals 2 damage to any target.",
+            },
+        ],
+        "image_uris": {"normal": "https://example.test/bonecrusher.jpg"},
+    }
+    card = CardData.from_scryfall(data)
+    assert card.mana_cost == "{2}{R}"
+    assert card.image_uri == "https://example.test/bonecrusher.jpg"

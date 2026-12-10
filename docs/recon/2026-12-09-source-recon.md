@@ -140,3 +140,43 @@ The saved file holds the rendered page, not the underlying stat fields, so its n
 - End-to-end checks on the real system: paste each link type; load and compare two decks; edit, save and return to an earlier version of your own deck; apply one pending suggestion and dismiss another; reproduce one saved cedh.io number within the allowed difference; run the same question through chat and page and get matching numbers.
 - Tests: the automated test suite never contacts a site and uses saved copies of responses. Live requests are made only at two planned points: the early tournament-data check (step 3) and the final end-to-end run.
 - Repository: local only. The project is a local git repository with no remote; nothing is pushed.
+
+## TopDeck live check
+
+First use of the owner's TopDeck.gg key, from the check script (`scripts/topdeck_check.py`), 2026-12-09. The key was read from `~/.config/cedh-brain/secrets.env` and is not recorded here.
+
+### "Casual EDH", 180 days
+
+`uv run python scripts/topdeck_check.py --days 180 --format "Casual EDH"` completed:
+
+- tournaments: 69
+- entries: 1032
+- entries with a decklist: 283
+- entries with a leader: 212
+- distinct leaders: 99
+- Kinnan entries: 2
+- top leaders: Hearthhull, the Worldseed (17), Captain America, Team Leader (10), Trostani, Selesnya's Voice (9), Ashling, the Limitless (7), Bello, Bard of the Brambles (6), Kraum / Tymna (5), Auntie Ool, Cursewretch (5), Tidus, Yuna's Guardian (5), Hakbal of the Surging Soul (5); 820 entries have no leader
+
+### "EDH", 180 days
+
+`uv run python scripts/topdeck_check.py --days 180 --reference-kinnan-entries 3273` did not return data. Both attempts failed inside the fixed 30-second fetch timeout (`TimeoutError: The read operation timed out`) with no counts printed, so the reference comparison was never reached.
+
+The same query measured directly against the API, outside the client:
+
+| Request | Result |
+|---|---|
+| 7 days | 200, read in 8 s (through the check script: 315 tournaments, 5315 entries, 2169 decklists and leaders, 366 distinct leaders, 169 Kinnan) |
+| 30 days, same body | 200, 81,244,965 bytes in 21.4 s |
+| 60 days, same body | 500 after 31.4 s |
+| 180 days, same body | 502 after 60.4 s (16-byte error body) |
+
+The payload is large because `columns: ["name","decklist",...]` returns the decklist text and a `deckObj` per entry, not a link. At the current rate a 30-day EDH window holds 1,380 tournaments and 21,990 entries (8,317 with decklist and leader, 707 distinct leaders, 632 Kinnan entries), so a 180-day single request is roughly six times that and is refused upstream before the client's 30-second read timeout is even the limiting factor. The brief's one-request 180-day check is therefore unmet.
+
+### Answers for the step-3 design decision
+
+- **Tournaments and entries:** EDH at 180 days did not return; 30 days returned 1,380 tournaments and 21,990 entries. Casual EDH at 180 days returned 69 tournaments and 1,032 entries.
+- **Decklists and leaders:** present but partial. 8,317 of 21,990 EDH entries (30 days) have both a decklist and a leader; the rest have `decklist: null` and no leader. Every row carrying a decklist also carries the commander (`leader`) and a `deckObj`. Casual EDH: 283 of 1,032 entries have a decklist, and only 212 have a leader.
+- **"EDH" vs "Casual EDH":** distinct in practice. Casual EDH over 180 days is 69 tournaments against EDH's 1,380 in 30 days, and its leaders are casual commanders (Hearthhull, Captain America, Trostani) rather than the cEDH staples that dominate EDH (Kraum/Tymna, Kinnan, Sisay, Rograkh). Asking for "EDH" alone does yield competitive events.
+- **Reference number:** not comparable. The saved page's 3,273 Kinnan entries is for 180 days, while no 180-day EDH result could be obtained. For scale only, 632 Kinnan entries in 30 days extrapolates to about 3,800 over 180 days, in the same order as the reference; this is not a reproduction of the same period.
+
+The one-request long-range limit must be handled before field statistics can be computed from a 180-day history: the documented `start`/`end` filters split the range into request-sized windows, with results deduplicated by `TID`.
