@@ -11,3 +11,13 @@ def fetch(url: str, headers: dict[str, str], body: bytes | None = None, *, timeo
     request = urllib.request.Request(url, data=body, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return response.read()
+
+
+def retry_delay(headers, fallback: float) -> float:
+    """Seconds to wait after a rate limit: its Retry-After, or ``fallback``, whichever is longer."""
+    retry_after = headers.get("Retry-After") if headers else None
+    try:
+        requested = float(retry_after)
+    except (TypeError, ValueError):
+        requested = fallback
+    return max(requested, fallback)
