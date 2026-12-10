@@ -1157,7 +1157,280 @@ git add src/cedh_brain/snapshot.py src/cedh_brain/fieldstats.py scripts/topdeck_
 git commit -m "Report deck coverage and the gap between covered and all entries, and write commander names in one form. Proven by eight tests."
 ```
 
-### Task 6: Quality gates and the one-year download
+### Task 6: Read-only page
+
+A local page to look at the snapshot without the editing features of build step 8. Standard library only: `http.server` serves one page and two JSON endpoints, and the page is plain HTML and JavaScript with no framework.
+
+**Files:**
+- Create: `src/cedh_brain/page.py`
+- Create: `src/cedh_brain/server.py`
+- Create: `scripts/serve.py`
+- Create: `tests/test_page.py`
+
+**Interfaces:**
+- Produces:
+  - `page.summary_data(snapshot: Snapshot) -> dict`: tournaments, span, coverage, selection gap.
+  - `page.commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict | None`: `None` when the commander has no entries; otherwise the statistics and the most played cards, each with the number of entries running it over the complete decks, and a `reliable` flag.
+  - `server.create_server(snapshot_path: Path, port: int = 0) -> http.server.ThreadingHTTPServer`, serving `/` (the page), `/api/summary` and `/api/commander?name=...`.
+  - `scripts/serve.py`: `uv run python scripts/serve.py [--snapshot PATH] [--port 8765]`, which prints the URL and serves until interrupted.
+
+- [ ] **Step 1: Write the failing tests**
+
+```python
+# tests/test_page.py
+import json
+import threading
+import urllib.request
+from pathlib import Path
+
+from cedh_brain.page import commander_data, summary_data
+from cedh_brain.server import create_server
+from cedh_brain.snapshot import Snapshot, Standing, Tournament
+
+KINNAN = "Kinnan, Bonder Prodigy"
+
+
+def snapshot_at(tmp_path):
+    standings = tuple(
+        Standing(f"p{i}", f"p{i}", 2, 1, 1, (KINNAN,), (("Forest", "0c", 99),)) for i in range(30)
+    )
+    cut = frozenset(f"p{i}" for i in range(3))
+    path = tmp_path / "s.jsonl.gz"
+    snapshot = Snapshot(path)
+    snapshot.merge([Tournament("t1", "Cup", 1_700_000_000, 4, standings, cut)])
+    snapshot.save()
+    return path
+
+
+def test_summary_data_reports_tournaments_and_coverage(tmp_path):
+    snapshot = Snapshot(snapshot_at(tmp_path))
+    data = summary_data(snapshot)
+    assert data["tournaments"] == 1
+    assert data["coverage"]["with a deck"] == 30
+
+
+def test_commander_data_lists_card_play_rates(tmp_path):
+    data = commander_data(Snapshot(snapshot_at(tmp_path)), KINNAN)
+    assert data["reliable"] is True and data["entries"] == 30
+    assert data["cards"][0] == {"name": "Forest", "with": 30, "of": 30}
+    assert data["win rate"] == 50.0
+
+
+def test_commander_data_is_none_for_an_unknown_commander(tmp_path):
+    assert commander_data(Snapshot(snapshot_at(tmp_path)), "Tymna the Weaver") is None
+
+
+def test_the_server_serves_the_page_and_the_endpoints(tmp_path):
+    path = snapshot_at(tmp_path)
+    server = create_server(path, 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        page = urllib.request.urlopen(base).read().decode()
+        assert "cedh" in page
+        summary = json.loads(urllib.request.urlopen(base + "/api/summary").read())
+        assert summary["tournaments"] == 1
+        commander = json.loads(urllib.request.urlopen(base + "/api/commander?name=Kinnan%2C%20Bonder%20Prodigy").read())
+        assert commander["entries"] == 30
+    finally:
+        server.shutdown()
+        server.server_close()
+```
+
+- [ ] **Step 2: Run tests to verify they fail**
+
+Run: `uv run --with pytest pytest tests/test_page.py`
+Expected: FAIL with `ModuleNotFoundError`
+
+- [ ] **Step 3: Write minimal implementation**
+
+`page.py`:
+
+```python
+# src/cedh_brain/page.py
+"""Data for the read-only page."""
+from __future__ import annotations
+
+from collections import Counter
+
+from cedh_brain.fieldstats import (
+    commander_entries,
+    conversion_rate,
+    conversion_score,
+    coverage,
+    entry_stats,
+    is_reliable,
+    meta_share,
+    selection_gap,
+    win_rate,
+)
+from cedh_brain.snapshot import Snapshot, is_complete
+
+
+def _rate(value: float | None) -> float | None:
+    return None if value is None else round(100 * value, 1)
+
+
+def summary_data(snapshot: Snapshot) -> dict:
+    return {
+        "tournaments": len(snapshot.tournaments()),
+        "span": snapshot.span(),
+        "coverage": coverage(snapshot),
+        "selection gap": selection_gap(snapshot),
+    }
+
+
+def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict | None:
+    pairs = commander_entries(snapshot, commander)
+    stats = entry_stats(pairs)
+    if stats is None:
+        return None
+    complete = [standing for _, standing in pairs if is_complete(standing)]
+    counts = Counter(
+        name for standing in complete for name, _, _ in (standing.cards or ())
+    )
+    cards = [
+        {"name": name, "with": count, "of": len(complete)}
+        for name, count in counts.most_common(limit)
+    ]
+    return {
+        "commander": commander,
+        "entries": stats.entries,
+        "reliable": is_reliable(stats.entries),
+        "win rate": _rate(win_rate(stats)),
+        "conversion rate": _rate(conversion_rate(stats)),
+        "conversion score": None if conversion_score(stats) is None else round(conversion_score(stats), 1),
+        "meta share": _rate(meta_share(snapshot, commander)),
+        "cards": cards,
+    }
+```
+
+```python
+def test_summary_data_reports_tournaments_and_coverage(tmp_path):
+    snapshot = Snapshot(snapshot_at(tmp_path))
+    data = summary_data(snapshot)
+    assert data["tournaments"] == 1
+    assert data["coverage"]["with a deck"] == 30
+```
+
+`server.py`:
+
+```python
+# src/cedh_brain/server.py
+"""Serve the read-only page and its two JSON endpoints over local HTTP."""
+from __future__ import annotations
+
+import json
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from cedh_brain.page import commander_data, summary_data
+from cedh_brain.snapshot import Snapshot
+
+PAGE = """<!doctype html>
+<html><head><meta charset="utf-8"><title>cEDH brain</title></head>
+<body>
+<h1>cEDH brain</h1>
+<p id="summary"></p>
+<form id="form"><input id="commander" placeholder="Commander name"><button>Show</button></form>
+<pre id="result"></pre>
+<script>
+const form = document.getElementById("form");
+const summary = document.getElementById("summary");
+const result = document.getElementById("result");
+fetch("/api/summary").then(r => r.json()).then(d => {
+  summary.textContent = JSON.stringify(d, null, 2);
+});
+form.onsubmit = e => {
+  e.preventDefault();
+  const name = document.getElementById("commander").value;
+  fetch("/api/commander?name=" + encodeURIComponent(name))
+    .then(r => r.json())
+    .then(d => { result.textContent = JSON.stringify(d, null, 2); });
+};
+</script>
+</body></html>"""
+
+
+class Handler(BaseHTTPRequestHandler):
+    snapshot: Snapshot
+
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/":
+            self._json(False, PAGE.encode(), "text/html; charset=utf-8")
+        elif parsed.path == "/api/summary":
+            self._json(True, json.dumps(summary_data(self.snapshot)).encode(), "application/json")
+        elif parsed.path == "/api/commander":
+            name = urllib.parse.parse_qs(parsed.query).get("name", [""])[0]
+            self._json(True, json.dumps(commander_data(self.snapshot, name)).encode(), "application/json")
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def _json(self, header: bool, body: bytes, content_type: str) -> None:
+        self.send_response(200)
+        if header:
+            self.send_header("Content-Type", content_type)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def create_server(snapshot_path: Path, port: int = 0) -> ThreadingHTTPServer:
+    handler = type("Bound", (Handler,), {"snapshot": Snapshot(snapshot_path)})
+    return ThreadingHTTPServer(("127.0.0.1", port), handler)
+```
+
+`scripts/serve.py`:
+
+```python
+# scripts/serve.py
+"""Serve the read-only page locally."""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from cedh_brain.config import data_dir
+from cedh_brain.server import create_server
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--snapshot", default=None)
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    path = Path(args.snapshot) if args.snapshot else data_dir() / "topdeck" / "snapshot.jsonl.gz"
+    server = create_server(path, args.port)
+    host, port = server.server_address
+    print(f"serving at http://{host}:{port} from {path}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+- [ ] **Step 4: Run the whole suite**
+
+Run: `uv run --with pytest pytest`
+Expected: PASS, `96 passed`
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/cedh_brain/page.py src/cedh_brain/server.py scripts/serve.py tests/test_page.py
+git commit -m "Add a read-only page and its server, showing snapshot coverage and one commander's field statistics with card play rates."
+```
+
+> Testing note: the page is covered by a server test that reads the served HTML and endpoints, since the full browser test arrives with the editing page in a later plan.
+
+### Task 7: Quality gates and the one-year download
 
 **Files:**
 - Modify: `docs/recon/2026-12-09-source-recon.md`
