@@ -48,9 +48,9 @@ def _board_for(group: str) -> str:
     return group
 
 
-def parse_decklist(text: str, *, source_url: str | None = None) -> Deck:
+def _board_sections(text: str):
+    """Yield each card line with the section it sits in."""
     group = "main"
-    placed: list[tuple[CardEntry, str]] = []
     for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -58,15 +58,30 @@ def parse_decklist(text: str, *, source_url: str | None = None) -> Deck:
         if line.startswith("//"):
             group = line[2:].strip().lower() or "main"
             continue
+        yield line, group
+
+
+def _placed_entries(text: str) -> list[tuple[CardEntry, str]]:
+    placed: list[tuple[CardEntry, str]] = []
+    for line, group in _board_sections(text):
         entry = parse_line(line)
         if entry is not None:
             placed.append((replace(entry, board=_board_for(group)), group))
+    return placed
+
+
+def _split_places(placed: list[tuple[CardEntry, str]]):
     commanders = tuple(entry for entry, place in placed if "commander" in place)
     cards = tuple(entry for entry, place in placed if place in MAIN_GROUPS)
     extra: dict[str, list[CardEntry]] = {}
     for entry, place in placed:
         if place not in MAIN_GROUPS and "commander" not in place:
             extra.setdefault(place, []).append(entry)
+    return commanders, cards, extra
+
+
+def parse_decklist(text: str, *, source_url: str | None = None) -> Deck:
+    commanders, cards, extra = _split_places(_placed_entries(text))
     return Deck(
         commanders=commanders,
         cards=cards,

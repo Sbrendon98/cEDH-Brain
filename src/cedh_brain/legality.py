@@ -97,21 +97,37 @@ def _card_warnings(entry, card: CardData | None, commander_colors: frozenset[str
     return warnings
 
 
-def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
-    known = {entry.name: store.get(entry.name) for entry in deck.all_entries()}
-    counts = deck.quantities()
-    commanders = [known[name] for name in (entry.name for entry in deck.commanders)]
-    all_commanders_known = bool(deck.commanders) and all(card is not None for card in commanders)
-    commander_colors: frozenset[str] | None = (
-        frozenset(color for card in commanders for color in card.color_identity) if all_commanders_known else None
-    )
+def _commander_colors(deck: Deck, known: dict[str, CardData | None]) -> frozenset[str] | None:
+    commanders = [known[entry.name] for entry in deck.commanders]
+    if not deck.commanders or any(card is None for card in commanders):
+        return None
+    return frozenset(color for card in commanders for color in card.color_identity)
+
+
+def _card_issues(deck: Deck, known: dict[str, CardData | None], commander_colors: frozenset[str] | None) -> list[LegalityWarning]:
     warnings: list[LegalityWarning] = []
     for entry in deck.all_entries():
         warnings.extend(_card_warnings(entry, known[entry.name], commander_colors))
+    return warnings
+
+
+def _copy_warnings(deck: Deck, known: dict[str, CardData | None], counts: dict[str, int]) -> list[LegalityWarning]:
+    warnings: list[LegalityWarning] = []
     for entry in deck.all_entries():
         card = known[entry.name]
-        if card is not None and counts[entry.name] > 1 and (allowed := allowed_copies(card)) is not None and counts[entry.name] > allowed:
+        if card is None or counts[entry.name] < 2:
+            continue
+        allowed = allowed_copies(card)
+        if allowed is not None and counts[entry.name] > allowed:
             warnings.append(LegalityWarning("copies", entry.name, "More copies than the card allows."))
+    return warnings
+
+
+def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
+    known = {entry.name: store.get(entry.name) for entry in deck.all_entries()}
+    counts = deck.quantities()
+    warnings = _card_issues(deck, known, _commander_colors(deck, known))
+    warnings.extend(_copy_warnings(deck, known, counts))
     warnings.extend(_commander_warnings(deck, known))
     total = deck.card_count()
     if total != COMMANDER_COUNT:
@@ -119,12 +135,17 @@ def legality_warnings(deck: Deck, store: CardStore) -> list[LegalityWarning]:
     return warnings
 
 
-def _commander_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[LegalityWarning]:
+def _commander_card_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[LegalityWarning]:
     warnings = []
     for entry in deck.commanders:
         card = known[entry.name]
         if card is not None and not is_commander(card):
             warnings.append(LegalityWarning("commander", entry.name, "A commander must be a legendary creature."))
+    return warnings
+
+
+def _commander_pairing_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[LegalityWarning]:
+    warnings = []
     if len(deck.commanders) > 2:
         warnings.append(LegalityWarning("pairing", "", "More than two commanders."))
     if len(deck.commanders) == 1:
@@ -135,4 +156,10 @@ def _commander_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[L
         first, second = (known[e.name] for e in deck.commanders)
         if not _can_pair(first, second):
             warnings.append(LegalityWarning("pairing", " / ".join(e.name for e in deck.commanders), "These commanders have no rule that lets them be played together."))
+    return warnings
+
+
+def _commander_warnings(deck: Deck, known: dict[str, CardData | None]) -> list[LegalityWarning]:
+    warnings = _commander_card_warnings(deck, known)
+    warnings.extend(_commander_pairing_warnings(deck, known))
     return warnings

@@ -32,15 +32,7 @@ class CardData:
 
     @classmethod
     def from_scryfall(cls, data: dict) -> "CardData":
-        faces = data.get("card_faces") or ()
-        if faces:
-            mana_cost = faces[0].get("mana_cost") or ""
-            oracle_text = "\n".join(face.get("oracle_text") or "" for face in faces)
-            image_uri = (faces[0].get("image_uris") or data.get("image_uris") or {}).get("normal")
-        else:
-            mana_cost = data.get("mana_cost") or ""
-            oracle_text = data.get("oracle_text") or ""
-            image_uri = (data.get("image_uris") or {}).get("normal")
+        mana_cost, oracle_text, image_uri = _face_fields(data)
         return cls(
             name=data["name"],
             mana_cost=mana_cost,
@@ -51,6 +43,21 @@ class CardData:
             legalities=dict(data.get("legalities", {})),
             image_uri=image_uri,
         )
+
+
+def _image_uri(face: dict | None, data: dict) -> str | None:
+    uris = (face.get("image_uris") if face else None) or data.get("image_uris") or {}
+    return uris.get("normal")
+
+
+def _face_fields(data: dict) -> tuple[str, str, str | None]:
+    """Cost, oracle text, and image of the front face; faces override the card."""
+    faces = data.get("card_faces") or ()
+    if not faces:
+        return data.get("mana_cost") or "", data.get("oracle_text") or "", _image_uri(None, data)
+    first = faces[0]
+    oracle_text = "\n".join(face.get("oracle_text") or "" for face in faces)
+    return first.get("mana_cost") or "", oracle_text, _image_uri(first, data)
 
 
 def _cache_path(cache_dir: Path, name: str) -> Path:
