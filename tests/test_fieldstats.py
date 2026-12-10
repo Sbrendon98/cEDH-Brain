@@ -200,3 +200,15 @@ def test_entries_with_unknown_records_add_no_games():
     stats = entry_stats(pairs)
     assert (stats.wins, stats.draws, stats.losses) == (2, 1, 1)
     assert win_rate(stats) == 0.5
+
+
+def test_a_record_with_any_unknown_part_adds_no_games():
+    cards = (("Forest", "0c", 99),)
+    pairs = [
+        (tournament("t1", [standing("a", KINNAN)]), Standing("a", "a", 2, 1, 1, (KINNAN,), cards)),
+        (tournament("t2", [standing("b", KINNAN)]), Standing("b", "b", 3, None, 0, (KINNAN,), cards)),
+        (tournament("t3", [standing("c", KINNAN)]), Standing("c", "c", None, 2, 0, (KINNAN,), cards)),
+        (tournament("t4", [standing("d", KINNAN)]), Standing("d", "d", 1, 0, None, (KINNAN,), cards)),
+    ]
+    stats = entry_stats(pairs)
+    assert (stats.wins, stats.draws, stats.losses) == (2, 1, 1)
