@@ -1488,3 +1488,12 @@ Add a section "Plan 2 live download" to `docs/recon/2026-12-09-source-recon.md` 
 git add docs/recon/2026-12-09-source-recon.md
 git commit -m "Record the one-year tournament download and its check against a saved page."
 ```
+
+## Owner requirement added during plan 2 execution
+
+Kinnan is only the first test case. The owner wants to compare any deck they make or put up for comparison, so later plans must not assume one commander or one owned deck:
+
+- Statistics and comparison take a commander by name (plan 2 scripts and page already do: `--commander`, `/api/commander?name=`).
+- Plan 3 onwards: any imported deck (link or pasted text) can be the deck under study, and the "other deck" is any second deck, not only same-commander top cuts from one hard-wired commander.
+- Plan 5 (editing page): "only the owner's deck is editable" becomes "any deck the owner marks as theirs is editable", several allowed.
+- Decks come from two places: ones the owner builds in the tool and ones imported from Moxfield (plan 1 already imports Moxfield and Archidekt links). Saving decks locally, with versions, is planned for plan 5 and is not part of plan 2.

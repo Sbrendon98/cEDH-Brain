@@ -35,6 +35,12 @@ def test_window_query_posts_start_and_end():
     assert "rounds" not in body
 
 
+def test_standings_ask_for_the_player_id_so_cut_players_can_be_matched():
+    fetch = SavedResponse([])
+    TopDeckClient("abc123", fetch).tournaments_between(1, 2)
+    assert "id" in fetch.calls[0][2]["columns"]
+
+
 def test_window_query_can_ask_for_rounds():
     fetch = SavedResponse([])
     TopDeckClient("abc123", fetch).tournaments_between(1, 2, with_rounds=True)

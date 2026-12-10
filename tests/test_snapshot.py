@@ -275,3 +275,10 @@ def test_saving_without_new_tournaments_does_not_rewrite_the_file(tmp_path, monk
     monkeypatch.setattr(snapshot_module.gzip, "open", refuse)
     reloaded.save()
     assert path.read_bytes() == before
+
+
+def test_a_cut_whose_players_match_no_standing_is_unknown_not_a_miss():
+    raw = synthetic_raw()
+    raw[0]["standings"][0].pop("id")
+    rounds = [{"TID": "t1", "rounds": [{"round": "Top 4", "tables": [{"players": [{"id": "p1"}]}]}]}]
+    assert normalise(raw, rounds, now=1_800_000_000)[0].cut_known is False

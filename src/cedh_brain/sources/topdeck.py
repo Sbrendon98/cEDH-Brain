@@ -12,7 +12,7 @@ from cedh_brain.fetch import fetch as default_fetch
 
 TOURNAMENTS_URL = "https://topdeck.gg/api/v2/tournaments"
 GAME = "Magic: The Gathering"
-COLUMNS = ("name", "decklist", "wins", "draws", "losses")
+COLUMNS = ("name", "id", "decklist", "wins", "draws", "losses")
 ROUNDS_TABLES = ("table", "players", "winner", "status")
 SECONDS_BETWEEN_REQUESTS = 13
 REQUEST_TIMEOUT = 120

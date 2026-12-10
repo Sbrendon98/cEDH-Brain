@@ -104,15 +104,25 @@ def _tournament(item: dict, rounds: list[dict], skipped: Skipped) -> Tournament 
         skipped.add()
         return None
     top_cut = item.get("topCut")
+    standings = tuple(_standing(row, skipped) for row in item.get("standings") or [])
+    cut_ids = _cut_ids(rounds)
     return Tournament(
         tid=tid,
         name=item.get("tournamentName") or "",
         started_at=item.get("startDate"),
         top_cut=top_cut,
-        standings=tuple(_standing(row, skipped) for row in item.get("standings") or []),
-        cut_player_ids=_cut_ids(rounds),
-        cut_known=top_cut == 0 or (top_cut is not None and _has_top_round(rounds)),
+        standings=standings,
+        cut_player_ids=cut_ids,
+        cut_known=_cut_is_known(top_cut, rounds, standings, cut_ids),
     )
+
+
+def _cut_is_known(top_cut: int | None, rounds: list[dict], standings: tuple[Standing, ...], cut_ids: frozenset[str]) -> bool:
+    if top_cut == 0:
+        return True
+    if top_cut is None or not _has_top_round(rounds):
+        return False
+    return any(standing.player_id in cut_ids for standing in standings)
 
 
 def _within_window(started: int | None, now: int | None) -> bool:
