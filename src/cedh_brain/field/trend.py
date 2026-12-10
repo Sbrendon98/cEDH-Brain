@@ -24,7 +24,8 @@ SLICE_DAYS = 30
 WIDTH = SLICE_DAYS * DAY_SECONDS
 SLICE_RULE = (
     f"Slices of {SLICE_DAYS} days counted back from the newest dated deck of the field, oldest first. A deck exactly "
-    f"{SLICE_DAYS} days before the newest is in the newest slice; any older one is in the next. Each slice includes "
+    f"{SLICE_DAYS} days before the newest is in the newest slice; one just older (up to {2 * SLICE_DAYS} days) is in "
+    f"the next slice, and so on. Each slice includes "
     "its older edge; the newest slice also includes the newest date."
 )
 BASIS = "counted for the counts; the win rates and inclusion are plain ratios of those counts, with no interval"
