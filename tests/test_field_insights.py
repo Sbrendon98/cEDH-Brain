@@ -1,8 +1,8 @@
 import pytest
 
 from cedh_brain.field.insights import Insight, InsightRules, Insights, insights, insights_from_stats
-from cedh_brain.field.ratings import CardStat, RatingRules
 from cedh_brain.field.shrinkage import Shrunk
+from cedh_brain.field.ratings import CardStat, RatingRules, rate_deck
 from tests.helpers_field import KINNAN, field_of, insight_entries, three_twin_cards
 
 SIZE = 1000  # field size of the hand-made statistics below
@@ -139,7 +139,8 @@ def test_cards_without_a_usable_difference_are_in_no_group_and_are_counted():
         stat("Gem", 0.1, 0.05, low=0.02),
     ]
     result = run(stats, {"NoDelta", "NoSpread", "Gem", "Never Seen"})
-    assert result.unrated_in_deck == 3  # NoDelta, NoSpread, and a card the field never saw
+    assert result.unrated_in_deck == 2  # NoDelta (no difference) and a card the field never saw
+    assert result.no_usable_difference == 1  # NoSpread is rated Average, but only at the common average
     assert names(result.high_performers) == [] and names(result.consider_cutting) == []
     assert names(result.hidden_gems) == ["Gem"]
 
@@ -184,6 +185,8 @@ def test_the_four_rule_texts_state_the_thresholds():
     assert "-0.30 points" in texts["Consider Cutting"]
     assert "60.0%" in texts["Popular Cards Missing"]
     assert all("at most 4" in text for text in texts.values())
+    assert "unrated_in_deck" in texts["Consider Cutting"]
+    assert "no_usable_difference" in texts["Consider Cutting"]
 
 
 def test_the_result_is_labelled_an_estimate():
@@ -256,10 +259,51 @@ def test_cards_all_shrunk_to_one_common_average_are_not_grouped():
     # three identical cards: a +60 point gap but no spread between cards, so none may be called a high performer
     field = three_twin_cards(3)
     result = insights(field, ["T0", "T1", "T2"])
-    assert names(result.high_performers) == [] and result.unrated_in_deck == 3
+    assert names(result.high_performers) == [] and result.unrated_in_deck == 0
+    assert result.no_usable_difference == 3
+    # rate_deck keeps them as rated Average cards: their number is the commander average, which is real
+    assert [stat.rating for stat in rate_deck(field, ["T0", "T1", "T2"])] == ["Average"] * 3
 
 
 def test_the_rating_rules_decide_the_minimums():
     field = field_of(insight_entries())
     strict = insights(field, ["GEM"], rating_rules=RatingRules(min_decks_with=41))
     assert names(strict.hidden_gems) == [] and strict.unrated_in_deck == 1
+
+
+def test_each_threshold_flips_its_own_outcome_when_the_rules_change():
+    stats = [
+        stat("At25", 0.25, 0.02, low=0.01),  # popular at 0.25; a gem if the popular share were 0.30
+        stat("GemAt25", 0.25, 0.03, low=0.01),  # not a gem at 0.25; a gem if the popular share were 0.30
+        stat("CutAt25", 0.25, -0.02),  # not cut at 0.25; cut if the popular share were 0.30
+        stat("Tiny", 0.5, 0.006),  # a high performer at 0.005; not at 0.01
+        stat("HairCut", 0.1, -0.001),  # not cut at -0.005; cut at -0.0005
+        stat("Mid", 0.55),  # missing at 0.50; not at 0.60
+    ]
+    deck = {s.name for s in stats if s.name != "Mid"}  # Mid is the card the deck lacks
+    base = run(stats, deck)
+    assert names(base.high_performers) == ["GemAt25", "At25", "Tiny"]
+    assert names(base.hidden_gems) == [] and names(base.consider_cutting) == []
+    assert names(base.popular_missing) == ["Mid"]
+
+    wider = run(stats, deck, InsightRules(popular_play_rate=0.30))
+    assert names(wider.high_performers) == ["Tiny"]  # only 0.50 stays popular above 0.30
+    assert "At25" in names(wider.hidden_gems) and "GemAt25" in names(wider.hidden_gems)
+    assert names(wider.consider_cutting) == ["CutAt25"]
+    assert names(run(stats, deck, InsightRules(high_performer_delta=0.01)).high_performers) == ["GemAt25", "At25"]
+    assert names(run(stats, deck, InsightRules(cut_delta=-0.0005)).consider_cutting) == ["HairCut"]
+    assert names(run(stats, deck, InsightRules(missing_play_rate=0.60)).popular_missing) == []
+
+
+def test_the_gem_threshold_comes_from_the_rules_not_a_literal():
+    stats = [stat("Mid", 0.10, 0.015, low=0.005)]
+    assert names(run(stats, {"Mid"}).hidden_gems) == ["Mid"]  # default gem_delta 0.01
+    assert names(run(stats, {"Mid"}, InsightRules(gem_delta=0.02)).hidden_gems) == []
+
+
+def test_the_gem_minimum_decks_predicate_fires_on_a_hand_made_stat():
+    # the old insights() path could not reach this: card_stats drops a 12-deck card before it is grouped
+    twelve = stat("Twelve", 0.10, 0.05, low=0.02, decks_with=12)
+    assert names(insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), KINNAN, InsightRules(), RatingRules()).hidden_gems) == []
+    lenient = insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), KINNAN, InsightRules(), RatingRules(min_decks_with=10))
+    assert names(lenient.hidden_gems) == ["Twelve"]

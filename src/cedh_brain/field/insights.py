@@ -1,9 +1,12 @@
 """Four insight groups for a deck, from the card statistics of its commander's field.
 
-A deck card is *assessed* when its shrunk win-rate difference is known and was really shrunk (``factor > 0``: the
-field showed spread between cards). Cards that are not assessed (too few decks or players, no measurable spread, a
-card no field deck holds, or no spread between cards at all) are never listed in the first three groups and are
-counted in ``unrated_in_deck``.
+A deck card has a *usable* win-rate difference when it is known and was really shrunk (``factor > 0``: the field
+showed spread between cards). Only usable cards are listed in the first three groups. The rest are counted, never
+listed: ``unrated_in_deck`` counts cards rated ``Not enough data`` (too few decks or players, no measurable spread, a
+card no field deck holds), and ``no_usable_difference`` counts cards that are rated (``Average``) but were shrunk
+entirely to the commander average (``factor == 0``), where no card individually outperforms. ``rate_deck`` is not
+contradictory: it keeps such an ``Average`` card among the rated ones, because its number (the commander average) is
+real; only these insight groups leave it out.
 
 - High Performers: assessed deck cards played in at least ``popular_play_rate`` of the field's decks with a shrunk
   difference of at least ``high_performer_delta``; best first.
@@ -24,7 +27,7 @@ from dataclasses import dataclass
 from typing import Callable, Iterable, Mapping
 
 from cedh_brain.field.field import CommanderField, normalise_cards
-from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, points
+from cedh_brain.field.ratings import NOT_ENOUGH, CardStat, RatingRules, card_stats, points
 from cedh_brain.field.shrinkage import Shrunk
 
 GROUPS = ("high_performers", "hidden_gems", "consider_cutting", "popular_missing")
@@ -58,6 +61,7 @@ class Insights:
     popular_missing: tuple[Insight, ...]
     totals: dict[str, int]
     unrated_in_deck: int
+    no_usable_difference: int
     rules: dict[str, str]
     note: str | None = None
     basis: str = "estimate"
@@ -84,7 +88,8 @@ def rule_texts(rules: InsightRules, rating_rules: RatingRules = RatingRules()) -
         TITLES[2]: (
             f"Low play rate and below-average win rates: deck cards in under {popular} of the decks with a shrunk "
             f"difference of at most {points(rules.cut_delta)} points; worst first, {limit}. Cards without a usable "
-            "difference are never listed, they are counted as unrated."
+            "difference are never listed: those rated Not enough data are counted in unrated_in_deck, those shrunk "
+            "entirely to the common average in no_usable_difference."
         ),
         TITLES[3]: (
             f"High play rate cards not in this deck: cards in at least {percent(rules.missing_play_rate)} of the "
@@ -93,8 +98,22 @@ def rule_texts(rules: InsightRules, rating_rules: RatingRules = RatingRules()) -
     }
 
 
-def _assessed(stat: CardStat | None) -> bool:
+def _usable(stat: CardStat | None) -> bool:
     return stat is not None and stat.win_delta is not None and stat.win_delta.factor > 0
+
+
+def _deck_cards(stats: Mapping[str, CardStat], deck: frozenset[str]) -> tuple[list[CardStat], int, int]:
+    """The usable deck cards, the count rated Not enough data, and the count rated but without usable difference."""
+    usable, unrated, no_usable = [], 0, 0
+    for name in deck:
+        stat = stats.get(name)
+        if stat is None or stat.rating == NOT_ENOUGH:
+            unrated += 1
+        elif _usable(stat):
+            usable.append(stat)
+        else:
+            no_usable += 1
+    return usable, unrated, no_usable
 
 
 def _reason(stat: CardStat) -> str:
@@ -153,7 +172,7 @@ def insights_from_stats(
     rating_rules: RatingRules = RatingRules(),
 ) -> Insights:
     """The groups from per-card statistics; ``deck`` holds normalised card names."""
-    deck_stats = [stats[name] for name in deck if _assessed(stats.get(name))]
+    deck_stats, unrated, no_usable = _deck_cards(stats, deck)
     high = _group(deck_stats, lambda s: _is_high(s, rules), _by_difference, rules.limit)
     gems = _group(deck_stats, lambda s: _is_gem(s, rules, rating_rules.min_decks_with), _by_difference, rules.limit)
     cutting = _group(deck_stats, lambda s: _is_cut(s, rules), _by_difference_worst_first, rules.limit)
@@ -170,7 +189,8 @@ def insights_from_stats(
         consider_cutting=cutting[0],
         popular_missing=missing[0],
         totals={name: total for name, (_, total) in groups.items()},
-        unrated_in_deck=len(deck) - len(deck_stats),
+        unrated_in_deck=unrated,
+        no_usable_difference=no_usable,
         rules=rule_texts(rules, rating_rules),
     )
 
