@@ -1,0 +1,88 @@
+"""Data for the read-only page.
+
+Counts of saved records are exact. Rates, shares and scores are estimates from
+those records, so each carries the number of entries or games behind it.
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+from cedh_brain.fieldstats import (
+    commander_entries,
+    conversion_rate,
+    conversion_score,
+    coverage,
+    deck_entries,
+    entry_stats,
+    is_reliable,
+    meta_share,
+    selection_gap,
+    win_rate,
+)
+from cedh_brain.snapshot import Snapshot, front_face, is_complete
+
+ATTRIBUTION = "Data provided by TopDeck.gg"
+
+
+def _rate(value: float | None) -> float | None:
+    return None if value is None else round(100 * value, 1)
+
+
+def gap_with_samples(snapshot: Snapshot) -> dict | None:
+    gap = selection_gap(snapshot)
+    if gap is None:
+        return None
+    known = [
+        standing
+        for tournament in snapshot.tournaments()
+        if tournament.top_cut and tournament.cut_known
+        for standing in tournament.standings
+    ]
+    covered = [standing for standing in known if is_complete(standing)]
+    rates = {key: _rate(gap[key]) for key in gap}
+    return {**rates, "covered entries": len(covered), "all entries": len(known)}
+
+
+def summary_data(snapshot: Snapshot) -> dict:
+    deck_coverage = coverage(snapshot)
+    deck_coverage["share"] = _rate(deck_coverage["share"])
+    return {
+        "tournaments": len(snapshot.tournaments()),
+        "span": snapshot.span(),
+        "coverage": deck_coverage,
+        "selection gap": gap_with_samples(snapshot),
+    }
+
+
+def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict | None:
+    commander = front_face(commander)
+    pairs = commander_entries(snapshot, commander)
+    stats = entry_stats(pairs)
+    if stats is None:
+        return None
+    complete = [standing for _, standing in pairs if is_complete(standing)]
+    counts = Counter(
+        name for standing in complete for name, _, _ in (standing.cards or ())
+    )
+    cards = [
+        {"name": name, "with": count, "of": len(complete)}
+        for name, count in counts.most_common(limit)
+    ]
+    all_entries = len(deck_entries(snapshot))
+    score = conversion_score(stats)
+    return {
+        "commander": commander,
+        "entries": stats.entries,
+        "reliable": is_reliable(stats.entries),
+        "win rate": _rate(win_rate(stats)),
+        "games": stats.wins + stats.draws + stats.losses,
+        "top cuts": stats.top_cuts,
+        "conversion rate": _rate(conversion_rate(stats)),
+        "known cuts": stats.known_cut_entries,
+        "conversion score": None if score is None else round(score, 1),
+        "expected top cuts": round(stats.expected_top_cuts, 1),
+        "meta share": _rate(meta_share(snapshot, commander)),
+        "all entries": all_entries,
+        "complete decks": len(complete),
+        "cards": cards,
+    }

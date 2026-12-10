@@ -14,3 +14,8 @@ def test_a_missing_secret_names_the_file(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SECRETS_FILE", tmp_path / "secrets.env")
     with pytest.raises(RuntimeError, match="secrets.env"):
         config.load_secret("TOPDECK_API_KEY")
+
+
+def test_snapshot_path_is_under_the_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("CEDH_BRAIN_DATA", str(tmp_path))
+    assert config.snapshot_path() == tmp_path / "topdeck" / "snapshot.jsonl.gz"
