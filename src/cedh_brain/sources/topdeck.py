@@ -16,6 +16,7 @@ COLUMNS = ("name", "id", "decklist", "wins", "draws", "losses")
 ROUNDS_TABLES = ("table", "players", "winner", "status")
 SECONDS_BETWEEN_REQUESTS = 13
 REQUEST_TIMEOUT = 120
+RETRY_ONCE_ON = frozenset({429, 502, 503, 504})
 
 
 class TopDeckClient:
@@ -47,7 +48,7 @@ class TopDeckClient:
         try:
             data = json.loads(self.fetch(TOURNAMENTS_URL, headers, payload))
         except urllib.error.HTTPError as error:
-            if error.code != 429:
+            if error.code not in RETRY_ONCE_ON:
                 raise
             self.wait(self._retry_delay(error.headers))
             data = json.loads(self.fetch(TOURNAMENTS_URL, headers, payload))

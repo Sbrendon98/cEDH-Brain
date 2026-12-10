@@ -129,3 +129,30 @@ def test_the_topdeck_client_default_times_out_after_120_seconds(monkeypatch):
     monkeypatch.setattr(fetch_module.urllib.request, "urlopen", fake_urlopen(seen))
     assert TopDeckClient("abc123").tournaments_between(1, 2) == []
     assert seen["timeout"] == 120
+
+
+@pytest.mark.parametrize("code", [502, 503, 504])
+def test_a_gateway_error_waits_and_is_retried_once(code, capsys):
+    calls = []
+
+    def flaky(url, headers, body=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(url, code, "bad gateway", None, None)
+        return b"[]"
+
+    client = TopDeckClient("abc123", flaky)
+    client.wait = lambda seconds: print(f"waited {seconds}")
+    assert client.tournaments_between(1, 2) == []
+    assert len(calls) == 2
+    assert "waited 13" in capsys.readouterr().out
+
+
+def test_a_second_gateway_error_is_not_hidden():
+    def always(url, headers, body=None):
+        raise urllib.error.HTTPError(url, 502, "bad gateway", None, None)
+
+    client = TopDeckClient("abc123", always)
+    client.wait = lambda seconds: None
+    with pytest.raises(urllib.error.HTTPError):
+        client.tournaments_between(1, 2)

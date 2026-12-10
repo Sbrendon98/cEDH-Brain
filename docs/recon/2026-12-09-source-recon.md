@@ -180,3 +180,58 @@ The payload is large because `columns: ["name","decklist",...]` returns the deck
 - **Reference number:** not comparable. The saved page's 3,273 Kinnan entries is for 180 days, while no 180-day EDH result could be obtained. For scale only, 632 Kinnan entries in 30 days extrapolates to about 3,800 over 180 days, in the same order as the reference; this is not a reproduction of the same period.
 
 The one-request long-range limit must be handled before field statistics can be computed from a 180-day history: the documented `start`/`end` filters split the range into request-sized windows, with results deduplicated by `TID`.
+
+## Plan 2 live download
+
+Run on 2026-12-09 and 2026-12-10 from `master` (code `7e5cf2c` and later), one year of TopDeck.gg tournaments (`format: EDH`), 14-day windows, 13 seconds between requests.
+
+### What the downloads did
+
+| Run | Requests | Seconds | Result |
+|---|---|---|---|
+| First, standings without `id` | 54 | 2,031 | Finished cleanly: 13,799 tournaments, 237,325 entries, 94,766 with a complete deck, 1 malformed record skipped, 140,016,888 bytes. **Unusable for conversion.** |
+| Second, with `id` | not counted (the script prints its summary only at the end) | 2,438 until it stopped | Saved every window up to 15 days before the newest tournament, then TopDeck.gg answered HTTP 502 on the standings request of the final window and the script stopped. |
+| Tail, `--days 21 --window-days 7` | 6 | 208 | Filled the missing days. Final snapshot below. |
+
+Final snapshot: **13,801 tournaments, 237,324 entries, 94,781 entries with a complete deck (39.9%), 146,356,087 bytes**, 2025-12-10 to 2026-12-10.
+
+### Defects the real data found, which the saved samples hid
+
+1. **Standings carried no player id.** The request asked for `name`, `decklist`, `wins`, `draws`, `losses`. Without `id` a standing could never be matched to the players of a top cut, so every conversion rate read 0.0%. Fixed by asking for `id` (commit `7e5cf2c`). A live three-day check returned an id on 928 of 928 standings rows and matched 44 of 44 top-cut players. A top cut whose players match no standing is now unknown, not a miss.
+2. **A single 502 aborted a 40-minute run.** The client retried only HTTP 429. It now retries 429, 502, 503 and 504 once, waiting at least 13 seconds; a second failure still raises.
+3. **Statistics were year-wide only.** Added `--since-days N` to the comparison script and the page server, with the window anchored on the newest saved tournament.
+
+### Check against the saved cedh.io page for the same commander
+
+The saved page (`docs/recon/reference/cedh-io-turbo-boy-analysis.htm`, default view) shows for Kinnan, Bonder Prodigy: meta share 7.2% of all decks, commander win rate 21.9% over 3,406 decks, conversion score 119, 15,313 recorded games.
+
+Ours, last 180 days before the newest saved tournament (`topdeck_compare.py --since-days 180`):
+
+| Figure | cedh.io saved page | This tool | Difference |
+|---|---|---|---|
+| Entries (decks) | 3,406 | 3,460 | +54 (+1.6%) |
+| Win rate | 21.9% | 22.0% | +0.1 points |
+| Conversion score | 119 | 118.8 | -0.2 |
+| Meta share | 7.2% | 7.1% | -0.1 points |
+| Games | 15,313 | 15,531 | +218 (+1.4%) |
+
+Within 2% on every count and 0.2 points on every rate, so the field statistics are reproduced. The earlier reference of 3,273 entries does not appear in the saved page (the file contains neither `3273` nor `3,273`); its headline shows 3,406 decks, so that is the figure used here. The two sources cannot match exactly: the saved page's own date range is not recorded in the file, and TopDeck.gg entries added later change the counts.
+
+Over the full year the comparison script also gives: 6,863 Kinnan entries, win rate 21.5% over 30,591 games, conversion rate 30.0% over 6,187 entries in tournaments with a known top cut. For the last 180 days: conversion rate 30.8% against a field baseline of 26.9% (all entries in known-cut tournaments); win rate of covered entries 19.7% against 19.9% for all entries.
+
+### Quality gates on the final tree
+
+Run on `master` after the merge. The three tools needed `tree-sitter-language-pack==1.5.0` pinned in each tool's own venv (version 2.1.0 removed the `download` function they import; 1.9.0 and later fail to parse bytes with tree-sitter 0.27). The mutator needs `--no-coverage`.
+
+| Gate | Result |
+|---|---|
+| crapper (`src/cedh_brain` and `scripts`) | Worst complexity 8 (`import_deck_url`, `_commander_pairing_warnings`). The first pass found `normalise` at 12 and the compare script's `report` at 14; both were split. |
+| dryer (threshold 0.8) | No duplicate candidates found. |
+| mutator on `fieldstats.py` | 32 sites, 32 killed, 0 survived. Earlier passes left survivors at lines 50 and 84 (pinned by two tests) and one on a partly unknown W/D/L record (pinned by a third). |
+| Suite | 149 passed. |
+
+### Deliberately not done
+
+- The saved page's `Showing data from` date range is not recorded, so the comparison is within the tolerance above rather than exact.
+- Partner decks are counted under both commanders, so meta shares can sum above 100%.
+- A tournament that was still running at download time keeps its first, partial record, because a rerun only adds tournaments not already saved.
