@@ -160,6 +160,43 @@ def test_the_cache_key_ignores_the_order_of_the_card_list(tmp_path):
     assert len(fetch.calls) == 1
 
 
+def test_the_cache_key_separates_commander_designations(tmp_path):
+    fetch = RecordingFetch()
+    kinnan_commands = Deck(
+        commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander", tags=None),),
+        cards=(CardEntry("Basalt Monolith", 1, "main", tags=None),),
+    )
+    basalt_commands = Deck(
+        commanders=(CardEntry("Basalt Monolith", 1, "commander", tags=None),),
+        cards=(CardEntry("Kinnan, Bonder Prodigy", 1, "main", tags=None),),
+    )
+    find_combos(kinnan_commands, tmp_path, fetch)
+    find_combos(basalt_commands, tmp_path, fetch)
+    assert len(fetch.calls) == 2
+
+
+def test_the_cache_key_keeps_the_commander_order(tmp_path):
+    fetch = RecordingFetch()
+    first = Deck(
+        commanders=(CardEntry("Thrasios, Triton Hero", 1, "commander"), CardEntry("Tymna the Weaver", 1, "commander")),
+        cards=(),
+    )
+    second = Deck(
+        commanders=tuple(reversed(first.commanders)),
+        cards=(),
+    )
+    find_combos(first, tmp_path, fetch)
+    find_combos(second, tmp_path, fetch)
+    assert len(fetch.calls) == 2
+
+
+def test_the_cache_key_separates_quantities(tmp_path):
+    fetch = RecordingFetch()
+    find_combos(kinnan_deck(cards=(CardEntry("Forest", 1, "main", tags=None),)), tmp_path, fetch)
+    find_combos(kinnan_deck(cards=(CardEntry("Forest", 2, "main", tags=None),)), tmp_path, fetch)
+    assert len(fetch.calls) == 2
+
+
 def test_the_post_lists_each_card_once_with_its_summed_quantity(tmp_path):
     fetch = RecordingFetch()
     find_combos(kinnan_deck(), tmp_path, fetch)
@@ -217,6 +254,40 @@ def test_a_second_rate_limit_is_an_error(tmp_path, monkeypatch):
 
     with pytest.raises(ImportFailed, match="429"):
         find_combos(kinnan_deck(), tmp_path, never)
+
+
+def test_a_cache_directory_that_cannot_be_written_still_returns_the_report(tmp_path):
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    parsed = find_combos(kinnan_deck(), blocker / "combos", RecordingFetch())
+    assert len(parsed.included) == 15
+
+
+def test_a_corrupt_cache_file_is_treated_as_a_miss_and_replaced(tmp_path):
+    path = combos._cache_path(tmp_path, kinnan_deck())
+    path.write_text("{not json")
+    fetch = RecordingFetch()
+    parsed = find_combos(kinnan_deck(), tmp_path, fetch)
+    assert len(fetch.calls) == 1
+    assert len(parsed.included) == 15
+    assert "payload" in json.loads(path.read_text())
+
+
+def test_a_truncated_cache_file_is_treated_as_a_miss_and_replaced(tmp_path):
+    path = combos._cache_path(tmp_path, kinnan_deck())
+    path.write_text('{"retrieved_at": "x", "payload": {"res')
+    fetch = RecordingFetch()
+    assert len(find_combos(kinnan_deck(), tmp_path, fetch).included) == 15
+    assert len(fetch.calls) == 1
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [("inf", 1.0), ("nan", 1.0), ("-5", 1.0), ("100000", 300.0)])
+def test_an_unusable_or_huge_retry_after_is_bounded(tmp_path, monkeypatch, retry_after, expected):
+    waited = []
+    monkeypatch.setattr(combos, "wait", waited.append)
+    parsed = find_combos(kinnan_deck(), tmp_path, RateLimitedFetch(retry_after=retry_after))
+    assert waited == [expected]
+    assert len(parsed.included) == 15
 
 
 def test_compare_combos_splits_the_ids_and_keeps_every_combo():

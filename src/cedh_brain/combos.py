@@ -147,8 +147,11 @@ def _request_body(deck: Deck) -> dict:
 
 def _cache_path(cache_dir: Path, deck: Deck) -> Path:
     body = _request_body(deck)
-    pairs = sorted((item["card"], item["quantity"]) for item in body["commanders"] + body["main"])
-    digest = hashlib.sha256(json.dumps(pairs).encode()).hexdigest()
+    key = {
+        "commanders": [[item["card"], item["quantity"]] for item in body["commanders"]],
+        "main": sorted([item["card"], item["quantity"]] for item in body["main"]),
+    }
+    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
     return Path(cache_dir) / f"find-my-combos-{digest}.json"
 
 
@@ -161,8 +164,14 @@ def _read_cache(path: Path) -> ComboReport | None:
 
 
 def _write_cache(path: Path, payload: dict, retrieved_at: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"retrieved_at": retrieved_at, "payload": payload}))
+    """Write through a temporary file; a cache that cannot be written is not an error."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_text(json.dumps({"retrieved_at": retrieved_at, "payload": payload}))
+        temporary.replace(path)
+    except OSError:
+        pass
 
 
 def _post(fetch: Fetcher, body: dict) -> dict:

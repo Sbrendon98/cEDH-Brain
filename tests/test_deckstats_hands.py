@@ -128,7 +128,7 @@ def test_hand_odds_count_lands_and_other_sources_from_the_card_list():
     assert "at most 5 lands" in odds.keepable_rule
 
 
-def test_hand_odds_of_a_deck_with_no_lands():
+def test_hand_odds_of_a_deck_whose_cards_are_all_sources():
     deck = resolved_deck(
         cards=(resolved_card("Elvish Mystic", 10, data=card("Elvish Mystic", mana_cost="{G}", produced_mana=("G",))),)
     )
@@ -137,10 +137,25 @@ def test_hand_odds_of_a_deck_with_no_lands():
     assert odds.lands == 0
     assert odds.distribution[0] == pytest.approx(1.0)
     assert odds.four_or_more == 0.0
-    # Two of the ten cards are not sources, so the only unkeepable seven-card hands
-    # hold one Mystic and six others, none at all is impossible:
-    # 1 - C(8,1)C(2,6)/C(10,7) = 1 - 8/120.
-    assert odds.keepable == pytest.approx(1 - math.comb(2, 6) * math.comb(8, 1) / math.comb(10, 7))
+    # Every card is a source, so every seven-card hand holds at least two.
+    assert odds.keepable == pytest.approx(1.0)
+
+
+def test_hand_odds_of_a_deck_with_no_lands_but_too_few_sources():
+    deck = resolved_deck(
+        cards=(
+            resolved_card("Elvish Mystic", 3, data=card("Elvish Mystic", mana_cost="{G}", produced_mana=("G",))),
+            resolved_card("Counterspell", 7, data=card("Counterspell", mana_cost="{U}{U}", type_line="Instant")),
+        )
+    )
+    odds = hand_odds(deck)
+    assert odds.library == 10
+    assert odds.lands == 0
+    assert odds.other_sources == 3
+    assert odds.distribution[0] == pytest.approx(1.0)
+    # Unkeepable hands hold none or one of the three Mystics:
+    # 1 - (C(3,0)C(7,7) + C(3,1)C(7,6)) / C(10,7) = 1 - 22/120.
+    assert odds.keepable == pytest.approx(1 - (math.comb(3, 0) * math.comb(7, 7) + math.comb(3, 1) * math.comb(7, 6)) / math.comb(10, 7))
 
 
 def test_hand_odds_treat_a_modal_card_with_a_land_back_as_a_non_source():
@@ -177,18 +192,33 @@ def test_hand_odds_treat_a_modal_card_with_a_land_back_as_a_non_source():
     # Esika's front produces green, Bala Ged Recovery's front does not.
     assert odds.other_sources == 1
     assert "modal" in odds.land_rule
+    assert "non-land back" in odds.land_rule
 
 
-def test_hand_odds_list_cards_without_card_data_and_leave_them_out():
+def test_unresolved_cards_are_counted_in_the_library_but_not_as_sources():
     deck = resolved_deck(
         cards=(
-            resolved_card("Island", 1, data=card("Island", type_line="Basic Land — Island", produced_mana=("U",))),
-            resolved_card("Mystery Card", 2),
+            resolved_card("Island", 4, data=card("Island", type_line="Basic Land — Island", produced_mana=("U",))),
+            resolved_card("Mana Dork", 3, data=card("Mana Dork", mana_cost="{1}{U}", produced_mana=("U",))),
+            resolved_card("Mystery Card", 3),
         )
     )
     odds = hand_odds(deck)
-    assert odds.library == 1
+    # The ten main-deck cards are the library; the three unresolved ones are real
+    # draws but count as neither lands nor sources.
+    assert odds.library == 10
+    assert odds.lands == 4
+    assert odds.other_sources == 3
     assert odds.missing == ("Mystery Card",)
+    assert odds.distribution[3] == pytest.approx(math.comb(4, 3) * math.comb(6, 4) / math.comb(10, 7))
+    expected = sum(
+        math.comb(4, lands) * math.comb(3, sources) * math.comb(3, 7 - lands - sources)
+        for lands in range(0, 5)
+        for sources in range(0, 4)
+        if lands + sources >= 2 and lands + sources <= 7 and 7 - lands - sources <= 3
+    ) / math.comb(10, 7)
+    assert odds.keepable == pytest.approx(expected)
+    assert "cards without Scryfall data" in odds.land_rule
 
 
 def color_deck():
@@ -221,6 +251,21 @@ def test_color_access_reports_the_land_and_all_source_probabilities():
     assert access.land_probability == pytest.approx(chance_at_least_one(20, 6, 7))
     assert access.any_probability == pytest.approx(chance_at_least_one(20, 8, 7))
     assert access.basis == "exact"
+    assert access.hand == 7
+
+
+def test_color_access_accepts_a_lower_case_color():
+    access = color_access(color_deck(), "u", 1, on_the_play=True)
+    assert access.color == "U"
+    assert access.all_sources == 8
+    assert access.any_probability == pytest.approx(chance_at_least_one(20, 8, 7))
+
+
+def test_color_access_accepts_colorless_but_refuses_an_unknown_color():
+    assert color_access(color_deck(), "C", 1, on_the_play=True).color == "C"
+    for color in ("X", "UR", ""):
+        with pytest.raises(ValueError):
+            color_access(color_deck(), color, 1, on_the_play=True)
 
 
 def test_color_access_for_a_color_the_deck_does_not_make_is_zero():

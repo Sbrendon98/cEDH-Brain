@@ -12,10 +12,12 @@ KEEP_MIN_SOURCES = 2
 KEEP_MAX_LANDS = 5
 LAND_RULE = (
     "A land is a main-deck card whose front face type includes Land. Other sources are "
-    "non-land main-deck cards that produce mana; a modal double-faced card is a non-land, "
-    "and one whose back is a land is not counted as a source, because the card data joins "
-    "both faces' mana production."
+    "non-land main-deck cards that produce mana. A modal double-faced card is never a land: "
+    "it counts as another source only when its type line shows a non-land back, because the "
+    "card data joins both faces' mana production and a land back makes mana only once it is "
+    "played as a land; cards without Scryfall data are counted in the library as non-source cards."
 )
+COLOR_SYMBOLS = ("W", "U", "B", "R", "G", "C")
 COLOR_RULE = (
     "Cards seen are 7 plus the draws taken before the turn starts: turn - 1 on the play, "
     "turn on the draw, at most every card in the library. The chance of seeing a card of "
@@ -122,11 +124,11 @@ def _pools(deck: ResolvedDeck) -> _Pools:
     other_colors: dict[str, int] = {}
     library = lands = other_sources = 0
     for resolved in deck.cards:
+        quantity = resolved.entry.quantity
+        library += quantity
         data = resolved.data
         if data is None:
             continue
-        quantity = resolved.entry.quantity
-        library += quantity
         if data.is_land:
             lands += quantity
             _add_colors(land_colors, data.produced_mana, quantity)
@@ -143,6 +145,7 @@ class ColorAccess:
     on_the_play: bool
     draws: int
     cards_seen: int
+    hand: int
     library: int
     lands: int
     other_sources: int
@@ -171,19 +174,23 @@ class HandOdds:
 
 def color_access(deck: ResolvedDeck, color: str, turn: int, on_the_play: bool) -> ColorAccess:
     """Chance of seeing a card that produces ``color`` by ``turn``."""
+    symbol = color.strip().upper()
+    if symbol not in COLOR_SYMBOLS:
+        raise ValueError(f"unknown color: {color}")
     if turn < 1:
         raise ValueError("turn is at least 1")
     pools = _pools(deck)
     draws = turn - 1 if on_the_play else turn
     seen = min(DRAW_HAND + draws, pools.library)
-    land_sources = pools.land_colors.get(color, 0)
-    all_sources = land_sources + pools.other_colors.get(color, 0)
+    land_sources = pools.land_colors.get(symbol, 0)
+    all_sources = land_sources + pools.other_colors.get(symbol, 0)
     return ColorAccess(
-        color=color,
+        color=symbol,
         turn=turn,
         on_the_play=on_the_play,
         draws=draws,
         cards_seen=seen,
+        hand=DRAW_HAND,
         library=pools.library,
         lands=pools.lands,
         other_sources=pools.other_sources,

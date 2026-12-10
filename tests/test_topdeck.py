@@ -129,3 +129,20 @@ def test_the_topdeck_client_default_times_out_after_120_seconds(monkeypatch):
     monkeypatch.setattr(fetch_module.urllib.request, "urlopen", fake_urlopen(seen))
     assert TopDeckClient("abc123").tournaments_between(1, 2) == []
     assert seen["timeout"] == 120
+
+
+@pytest.mark.parametrize(("retry_after", "expected"), [("inf", "13"), ("nan", "13"), ("-5", "13"), ("100000", "300")])
+def test_an_unusable_or_huge_retry_after_falls_back_within_the_cap(capsys, retry_after, expected):
+    calls = []
+
+    def limited(url, headers, body=None):
+        calls.append(url)
+        if len(calls) == 1:
+            raise urllib.error.HTTPError(url, 429, "slow down", {"Retry-After": retry_after}, None)
+        return b"[]"
+
+    client = TopDeckClient("abc123", limited)
+    client.wait = lambda seconds: print(f"waited {seconds:g}")
+    client.tournaments_between(1, 2)
+    assert f"waited {expected}" in capsys.readouterr().out
+
