@@ -3,7 +3,7 @@
 Formulas, stated once:
 - an entry is one player's standings row in one tournament;
 - win rate = wins / (wins + draws + losses), so draws count in the denominator;
-- conversion rate = top cuts / entries, where a top cut is the player appearing in a "Top N" round;
+- conversion rate = top cuts / entries with a known cut, where a top cut is the player appearing in a "Top N" round;
 - conversion score = 100 * top cuts / expected top cuts, where each entry in a tournament with a
   cut adds top_cut_size / field_size to the expected count;
 - play rate = entries running the card / entries with a complete 100-card deck;

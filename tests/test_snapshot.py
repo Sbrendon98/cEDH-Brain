@@ -132,3 +132,44 @@ def test_cut_known_false_round_trips(tmp_path):
 def test_a_partner_deck_of_two_commanders_and_98_cards_is_complete():
     partner = Standing("Ana", "p1", 0, 0, 0, ("Kinnan, Bonder Prodigy", "Tymna the Weaver"), (("Forest", "0c", 98),))
     assert is_complete(partner) is True
+
+
+def synthetic_raw(top_cut=4):
+    return [
+        {
+            "TID": "t1",
+            "topCut": top_cut,
+            "startDate": 1_700_000_000,
+            "standings": [
+                {
+                    "id": "p1",
+                    "name": "Ana",
+                    "wins": 1,
+                    "draws": 0,
+                    "losses": 0,
+                    "deckObj": {
+                        "Commanders": {"Kinnan, Bonder Prodigy": {"id": "c1", "count": 1}},
+                        "Mainboard": {"Forest": {"id": "f1", "count": 99}},
+                    },
+                }
+            ],
+        }
+    ]
+
+
+def test_a_declared_cut_with_only_swiss_rounds_is_unknown():
+    rounds = [{"TID": "t1", "rounds": [{"round": 1, "tables": [{"players": [{"id": "p1"}]}]}]}]
+    assert normalise(synthetic_raw(), rounds, now=1_800_000_000)[0].cut_known is False
+
+
+def test_a_declared_cut_with_its_top_round_is_known():
+    rounds = [{"TID": "t1", "rounds": [{"round": "Top 4", "tables": [{"players": [{"id": "p1"}]}]}]}]
+    assert normalise(synthetic_raw(), rounds, now=1_800_000_000)[0].cut_known is True
+
+
+def test_no_declared_cut_is_known_without_rounds():
+    assert normalise(synthetic_raw(top_cut=0), now=1_800_000_000)[0].cut_known is True
+
+
+def test_a_declared_cut_without_rounds_for_it_is_unknown():
+    assert normalise(synthetic_raw(), now=1_800_000_000)[0].cut_known is False

@@ -138,3 +138,9 @@ def test_selection_gap_leaves_out_tournaments_with_an_unknown_cut(tmp_path):
         "covered conversion": 1.0,
         "all entries conversion": 1.0,
     }
+
+
+def test_selection_gap_is_none_when_no_entry_has_a_deck(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge([tournament("t1", [Standing("a", "a", 0, 0, 0, (), None)], 4, {"a"})])
+    assert selection_gap(snapshot) is None
