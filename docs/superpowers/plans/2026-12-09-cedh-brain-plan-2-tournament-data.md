@@ -190,6 +190,7 @@ class Tournament:
     top_cut: int
     standings: tuple[Standing, ...]
     cut_player_ids: frozenset[str]
+    cut_known: bool = True
 
 
 def is_complete(standing: Standing) -> bool:
@@ -602,6 +603,7 @@ class EntryStats:
     losses: int
     top_cuts: int
     expected_top_cuts: float
+    cut_unknown: int = 0
 
 
 def commander_entries(snapshot: Snapshot, commander: str) -> list[tuple[Tournament, Standing]]:
@@ -617,9 +619,10 @@ def entry_stats(pairs: Iterable[tuple[Tournament, Standing]]) -> EntryStats | No
     pairs = list(pairs)
     if not pairs:
         return None
+    known = [pair for pair in pairs if pair[0].cut_known]
     expected = sum(
         tournament.top_cut / len(tournament.standings)
-        for tournament, _ in pairs
+        for tournament, _ in known
         if tournament.top_cut and tournament.standings
     )
     return EntryStats(
@@ -627,7 +630,8 @@ def entry_stats(pairs: Iterable[tuple[Tournament, Standing]]) -> EntryStats | No
         wins=sum(standing.wins for _, standing in pairs),
         draws=sum(standing.draws for _, standing in pairs),
         losses=sum(standing.losses for _, standing in pairs),
-        top_cuts=sum(1 for tournament, standing in pairs if standing.player_id in tournament.cut_player_ids),
+        top_cuts=sum(1 for tournament, standing in known if standing.player_id in tournament.cut_player_ids),
+        cut_unknown=len(pairs) - len(known),
         expected_top_cuts=expected,
     )
 
@@ -939,11 +943,12 @@ if __name__ == "__main__":
 - [ ] **Step 4: Run the whole suite**
 
 Run: `uv run --with pytest pytest`
-Expected: PASS, `86 passed`
+Expected: PASS, `84 passed`
 
 - [ ] **Step 5: Commit**
 
 ```bash
+git rm -q scripts/topdeck_check.py
 git add src/cedh_brain/windows.py scripts/topdeck_fetch.py scripts/topdeck_compare.py scripts/__init__.py tests/test_windows.py tests/test_compare_script.py
 git commit -m "Add the windowed download and the comparison script. Windows are consecutive, a small sample is labelled and a short snapshot is reported as not comparable, proven by six tests."
 ```
@@ -1016,6 +1021,20 @@ def test_selection_gap_is_none_without_a_cut_tournament(tmp_path):
     assert selection_gap(snapshot) is None
 ```
 
+Append to `tests/test_fieldstats.py`:
+
+```python
+def test_a_cut_that_was_not_reported_is_unknown_not_a_miss(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    unreported = Tournament("t1", "Cup", 1_700_000_000, 4, (standing("a", KINNAN),), frozenset(), cut_known=False)
+    snapshot.merge([unreported])
+    stats = entry_stats(commander_entries(snapshot, KINNAN))
+    assert stats.expected_top_cuts == 0.0
+    assert stats.top_cuts == 0
+    assert stats.cut_unknown == 1
+    assert conversion_score(stats) is None
+```
+
 - [ ] **Step 2: Run tests to verify they fail**
 
 Run: `uv run --with pytest pytest tests/test_snapshot.py tests/test_fieldstats.py`
@@ -1069,6 +1088,22 @@ def selection_gap(snapshot: Snapshot) -> dict | None:
     }
 ```
 
+A tournament that declares a top cut but has no `Top N` round in the rounds data leaves the cut unknown. Such entries are counted in `cut_unknown` and left out of the expected and actual top-cut counts, so a missing report is never read as a missed cut.
+
+In `src/cedh_brain/snapshot.py`:
+
+- in `normalise`, read `rounds = rounds_by_tid.get(item["TID"], [])`, set `has_top_round` to whether any round name starts with `top` (lower case), and pass `cut_known=(item.get("topCut") or 0) == 0 or has_top_round` to `Tournament`;
+- in `to_records`, add `"cut_known": tournament.cut_known`;
+- in `from_records`, pass `cut_known=record.get("cut_known", True)`.
+
+In `src/cedh_brain/fieldstats.py`:
+
+```python
+    known = [pair for pair in pairs if pair[0].cut_known]
+```
+
+Use `known` instead of `pairs` for `expected_top_cuts` and for `top_cuts`, and add `cut_unknown=len(pairs) - len(known)` to the returned `EntryStats`. `EntryStats` gains a last field `cut_unknown: int = 0`.
+
 In `scripts/topdeck_fetch.py`, add `"coverage share"` to the returned summary with the value `coverage(snapshot)["share"]` and import `coverage`.
 
 In `scripts/topdeck_compare.py`, print these two lines after the `snapshot:` line (import `coverage` and `selection_gap`):
@@ -1081,13 +1116,13 @@ In `scripts/topdeck_compare.py`, print these two lines after the `snapshot:` lin
 - [ ] **Step 4: Run the whole suite**
 
 Run: `uv run --with pytest pytest`
-Expected: PASS, `91 passed`
+Expected: PASS, `90 passed`
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/cedh_brain/snapshot.py src/cedh_brain/fieldstats.py scripts/topdeck_fetch.py scripts/topdeck_compare.py tests/test_snapshot.py tests/test_fieldstats.py
-git commit -m "Report deck coverage and the gap between covered and all entries, and write commander names in one form. Proven by five tests."
+git commit -m "Report deck coverage and the gap between covered and all entries, and write commander names in one form. Proven by six tests."
 ```
 
 ### Task 6: Quality gates and the one-year download
