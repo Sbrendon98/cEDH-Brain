@@ -23,6 +23,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE = FIXTURES / "field" / "kinnan-sample.jsonl.gz"
 COMBOS = FIXTURES / "spellbook" / "find-my-combos-kinnan-pool.json"
 NOW = 1_800_000_000
+RATED_TEXT = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n1 Mana Vault\n1 Sol Ring\n2 Forest\n1 Island\n"
 
 
 def combo_fetch(url, headers, body=None):
@@ -34,7 +35,7 @@ def failing_fetch(url, headers, body=None):
     raise urllib.error.URLError("no combos today")
 
 
-def report_of(source=TEXT, snapshot=None, fetch=combo_fetch, tmp_path=None):
+def report_of(source=RATED_TEXT, snapshot=None, fetch=combo_fetch, tmp_path=None):
     snapshot = snapshot or Snapshot(SAMPLE)
     return rating_report(source, snapshot, small_store(), tmp_path / "combos", fetch)
 
@@ -54,7 +55,7 @@ def test_the_four_sections_come_in_order_with_their_bases(tmp_paths):
     assert any(line.startswith("decks: 289 (exact)") for line in field_lines)
     assert any("window:" in line and "days" in line for line in field_lines)
     ratings = "\n".join(sections[1][2])
-    assert re.search(r"top-cut [+-]\d+\.\d\d points \(likely [+-]\d+\.\d\d to [+-]\d+\.\d\d\)", ratings)
+    assert "top-cut " in ratings
 
 
 def test_the_rule_texts_and_credits_are_shown(tmp_paths):
@@ -125,3 +126,149 @@ def test_the_closest_build_is_measured_against_the_leader_not_the_defining_cards
     lines = report._association_lines()
     assert any("0.33 alike" in line for line in lines)
     assert not any("0.20 alike" in line for line in lines)
+
+
+def test_pair_lines_quote_the_real_lift_with_cell_counts(tmp_paths):
+    report = report_of(tmp_path=tmp_paths)
+    text = "\n".join(report.sections()[3][2])
+    rows = [row for row in report.pairs.details if row.half == "confirmation"] or report.pairs.details
+    assert rows
+    row = next(row for row in rows if f"{row.a} + {row.b}" in text)
+    assert f"lift {row.lift:.2f}" in text  # the observed-over-expected lift, not exp(log odds)
+    assert f"{row.both} decks with both, {row.only_a} only {row.a}, {row.only_b} only {row.b}" in text
+    # the lines are ordered by the real lift, not by the log-odds estimate
+    detail = {(item.a + " + " + item.b): item for item in report.pairs.details if item.half == "confirmation"}
+    deck = set(report.deck_cards)
+    relevant = [f.label for f in report.pairs.findings if deck & set(f.label.split(" + ")) and f.label in detail]
+    ordered = [line.strip().split(": ")[0] for line in text.splitlines() if " lift " in line]
+    assert ordered == sorted(relevant, key=lambda label: -detail[label].lift)[: len(ordered)]
+
+
+def test_to_dict_pair_entries_carry_log_odds_lift_and_cells(tmp_paths):
+    pairs = report_of(tmp_path=tmp_paths).to_dict()["associations"]["pairs"]
+    assert pairs["findings"]
+    finding = pairs["findings"][0]
+    for key in ("log_odds", "interval_on_lift", "lift", "both", "only_first", "only_second", "field_size"):
+        assert key in finding
+    assert finding["log_odds"] == finding["estimate"]
+    assert finding["lift"] is not None and finding["lift"] > 0
+    assert finding["both"] is not None and finding["only_first"] is not None
+
+
+def test_an_internal_error_in_card_pairs_is_not_swallowed(monkeypatch, tmp_paths):
+    import cedh_brain.field.rating_report as module
+
+    def broken(field):
+        raise ValueError("bug in the pair code")
+
+    monkeypatch.setattr(module, "card_pairs", broken)
+    with pytest.raises(ValueError, match="bug in the pair code"):
+        report_of(tmp_path=tmp_paths)
+
+
+def test_a_bare_value_error_from_the_combo_fetcher_is_not_swallowed(tmp_paths):
+    # UnexpectedComboResponse subclasses ValueError, so only that subclass may be caught; a plain ValueError is a bug
+    def fetch(url, headers, body=None):
+        raise ValueError("bug in a fetcher")
+
+    with pytest.raises(ValueError, match="bug in a fetcher"):
+        report_of(fetch=fetch, tmp_path=tmp_paths)
+
+
+def test_a_collapsed_top_cut_difference_says_so_instead_of_a_single_number():
+    from cedh_brain.field.rating_report import _cut_phrase
+    from cedh_brain.field.ratings import CardStat
+    from cedh_brain.field.shrinkage import Shrunk
+
+    collapsed = Shrunk(0.0, 0.02, 0.05, 0.05, 0.05, 0.0, 0.0, "no spread beyond sampling noise (tau2 = 0)")
+    stat = CardStat("X", 50, 50, 0.5, 0, 0, None, None, None, None, None, collapsed, "Average", ())
+    phrase = _cut_phrase(stat)
+    assert phrase == "top-cut difference not available (no spread beyond sampling noise (tau2 = 0))"
+    assert "0.05 points" not in phrase
+
+
+def test_build_lines_print_rates_ranges_games_and_the_note():
+    # one build of 30 A-decks and 30 B-decks; the deck's A1 is closer to Build 1, but B1 to Build 2
+    entries = [entry(i, {"A1", "A2", "A3", "A4", "A5", "Staple"}, 2, 5, cut=i % 2 == 0, player=f"p{i}")
+               for i in range(30)]
+    entries += [entry(30 + i, {"B1", "B2", "B3", "B4", "B5", "Staple"}, 3, 5, cut=i % 2 == 0, player=f"q{i}")
+                for i in range(30)]
+    field = field_of(entries)
+    report = RatingReport(
+        commander=KINNAN, field=field, since_days=180, deck_cards=("B1", "B2", "B3", "Staple"), stats={},
+        groups=insights(field, ()), pairs=None, combos=None, builds=builds(field), warnings=(),
+        combos_unavailable=None, credits=(),
+    )
+    lines = "\n".join(report._association_lines())
+    assert "Build 1:" in lines and "Build 2:" in lines
+    assert "win rate " in lines and "likely " in lines and " conversion " in lines
+    assert "150 games" in lines and "30 cut entries" in lines
+    assert "not a named archetype" in lines
+    build_lines = [line for line in lines.splitlines() if line.startswith("  Build ")]
+    assert len(build_lines) == 2
+    assert "<- closest to this deck (0.60 alike)" in build_lines[1]
+    assert "closest" not in build_lines[0]
+    # Staple is in every deck, so it is a staple: it is in no build's set and cannot raise the similarity
+    assert all("Staple" not in build.leader_cards for build in builds(field))
+    assert "0.75 alike" not in lines
+
+
+def test_to_dict_has_warnings_closest_build_leader_cards_and_combo_details(tmp_paths):
+    data = report_of(tmp_path=tmp_paths).to_dict()
+    assert isinstance(data["warnings"], list)
+    builds_data = data["associations"]["builds"]
+    assert builds_data and all("leader_cards" in build for build in builds_data)
+    assert data["associations"]["closest_build"] in [build["label"] for build in builds_data]
+    assert data["field"]["field_too_small"] is False
+    # combo entries are pinned with a constructed confirmed combo in
+    # test_combo_dict_entries_carry_decks_running_and_deck_runs_it; the real sample confirms none
+
+
+def test_a_measurable_top_cut_difference_prints_its_numbers():
+    from cedh_brain.field.rating_report import _cut_phrase
+    from cedh_brain.field.ratings import CardStat
+    from cedh_brain.field.shrinkage import Shrunk
+
+    measured = Shrunk(-0.02, 0.01, -0.02, -0.0396, -0.0004, 0.0, 0.5)
+    stat = CardStat("X", 50, 50, 0.5, 0, 0, None, None, None, None, None, measured, "Average", ())
+    assert _cut_phrase(stat) == "top-cut -2.00 points (likely -3.96 to -0.04)"
+
+
+def test_no_build_resembles_a_deck_that_matches_nothing():
+    entries = [entry(i, {"A1", "A2", "A3", "A4", "A5"}, 2, 5, player=f"p{i}") for i in range(30)]
+    entries += [entry(30 + i, {"B1", "B2", "B3", "B4", "B5"}, 2, 5, player=f"q{i}") for i in range(30)]
+    field = field_of(entries)
+    report = RatingReport(
+        commander=KINNAN, field=field, since_days=180, deck_cards=("Z1", "Z2"), stats={},
+        groups=insights(field, ()), pairs=None, combos=None, builds=builds(field), warnings=(),
+        combos_unavailable=None, credits=(),
+    )
+    lines = report._association_lines()
+    assert "no build resembles this deck" in "\n".join(lines)
+
+
+def test_combo_dict_entries_carry_decks_running_and_deck_runs_it():
+    from cedh_brain.field.associations import ComboAssociation
+    from cedh_brain.field.rating_report import _combo_family_dict
+    from cedh_brain.field.safeguards import FamilyResult, Finding
+
+    field = field_of([entry(i, {"A", "B"} if i < 60 else {"C"}, 2, 5, player=f"p{i}") for i in range(100)])
+    finding = Finding("win: z: A + B", 0.1, (0.05, 0.2), 0.001, 0.01, True, True, 60, 60)
+    detail = ComboAssociation("z", ("A", "B"), 60, 0.6)
+    result = FamilyResult("combo win rate / combo top cut", 2, 1, 1, (finding,), (), (), details=(detail,))
+    for deck_cards, expected in ((("A", "B"), True), (("A",), False)):
+        report = RatingReport(
+            commander=KINNAN, field=field, since_days=180, deck_cards=deck_cards, stats={},
+            groups=insights(field, ()), pairs=None, combos=result, builds=(), warnings=(),
+            combos_unavailable=None, credits=(),
+        )  # fmt: skip
+        row = _combo_family_dict(report)["findings"][0]
+        assert row["decks_running"] == 60 and row["deck_runs_it"] is expected
+        assert row["share_of_field"] == pytest.approx(0.6)
+
+
+def test_report_percentages_are_cut_toward_zero_like_the_insight_groups():
+    from cedh_brain.field.insights import percent
+
+    assert percent(0.2496) == "24.9%"  # never shows the 25.0% threshold it has not reached
+    assert percent(0.25) == "25.0%"

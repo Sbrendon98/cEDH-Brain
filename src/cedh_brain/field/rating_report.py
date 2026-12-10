@@ -19,7 +19,7 @@ from cedh_brain.combos import UnexpectedComboResponse
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.associations import Build, builds, card_pairs, combo_associations, staple_cards
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
-from cedh_brain.field.insights import Insights, insights
+from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
 from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, points, rate_deck, rules_text
 from cedh_brain.field.safeguards import FamilyResult
@@ -44,10 +44,6 @@ def _day(seconds: int | None) -> str | None:
 def _round(value: float | None) -> float | None:
     """Four significant figures; None stays a JSON null."""
     return None if value is None else float(f"{value:.4g}")
-
-
-def _percent(value: float | None) -> str:
-    return "n/a" if value is None else f"{100 * value:.1f}%"
 
 
 def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
@@ -113,8 +109,8 @@ class RatingReport:
             lines.append(
                 f"{stat.name}: {stat.rating}; shrunk {points(delta.shrunk)} points "
                 f"(likely range {points(delta.low)} to {points(delta.high)}), "
-                f"win rate {_percent(stat.win_rate_with)} vs {_percent(stat.win_rate_without)}, "
-                f"{sample} decks, play rate {_percent(stat.play_rate)}, {_cut_phrase(stat)} - {stat.reasons[0]}"
+                f"win rate {percent(stat.win_rate_with)} vs {percent(stat.win_rate_without)}, "
+                f"{sample} decks, play rate {percent(stat.play_rate)}, {_cut_phrase(stat)} - {stat.reasons[0]}"
             )
         return lines
 
@@ -144,9 +140,10 @@ class RatingReport:
         if self.pairs is not None:
             lines.append(_family_count("card pairs", self.pairs))
             deck = set(self.deck_cards)
+            rows = _pair_rows(self.pairs)
             relevant = [f for f in self.pairs.findings if deck & set(f.label.split(" + "))]
-            relevant.sort(key=lambda finding: -math.exp(finding.estimate))
-            lines += [_pair_line(finding) for finding in relevant[:PAIR_LIMIT]]
+            relevant.sort(key=lambda finding: -_lift_of(rows.get(finding.label)))
+            lines += [_pair_line(finding, rows.get(finding.label)) for finding in relevant[:PAIR_LIMIT]]
             if len(relevant) > PAIR_LIMIT:
                 lines.append(f"  and {len(relevant) - PAIR_LIMIT} more")
         if self.combos_unavailable is not None:
@@ -165,22 +162,39 @@ class RatingReport:
             detail = known.get(finding.label.split(": ")[1])
             pieces = " + ".join(detail.pieces) if detail else finding.label
             runs = "this deck runs it" if detail and set(detail.pieces) <= deck else "this deck does not run it"
-            lines.append(f"  {pieces}: {finding.estimate:+.3f} - {runs}")
+            statistic = "win rate" if finding.label.startswith("win") else "top cut"
+            lines.append(
+                f"  {pieces}: {statistic} {finding.estimate:+.3f} (estimate, {finding.n_confirmation} decks) - {runs}"
+            )
         return lines
+
+    def closest(self) -> tuple[Build | None, float]:
+        """The build whose leader is most alike this deck's non-staple cards (staples are not in a build's set)."""
+        if not self.builds:
+            return None, 0.0
+        non_staple = frozenset(self.deck_cards) - staple_cards(self.field, 0.60)
+        led = [build for build in self.builds if build.leader_cards]
+        if not led:
+            return None, 0.0
+        chosen = max(led, key=lambda build: _jaccard(non_staple, frozenset(build.leader_cards)))
+        return chosen, _jaccard(non_staple, frozenset(chosen.leader_cards))
 
     def _build_lines(self) -> list[str]:
         if not self.builds:
             return []
-        staples = staple_cards(self.field, 0.60)
-        non_staple = frozenset(self.deck_cards) - staples
-        led = [build for build in self.builds if build.leader_cards]
-        closest = max(led, key=lambda build: _jaccard(non_staple, frozenset(build.leader_cards))) if led else None
-        similarity = _jaccard(non_staple, frozenset(closest.leader_cards)) if closest else 0.0
+        closest, similarity = self.closest()
         lines = []
         for build in self.builds:
             mark = f" <- closest to this deck ({similarity:.2f} alike)" if build is closest else ""
             cards = ", ".join(build.defining_cards) or "no defining cards"
-            lines.append(f"  {build.label}: {build.decks} decks ({_percent(build.share_of_field)}), {cards}{mark}")
+            lines.append(
+                f"  {build.label}: {build.decks} decks ({percent(build.share_of_field)}); non-staple cards: "
+                f"{cards}; win rate {_rate(build.win_rate.value, build.win_interval, build.games, 'games')}; "
+                f"conversion {_rate(build.conversion_rate.value, build.conversion_interval, build.entries_with_cut_outcome, 'cut entries')}; "
+                f"{build.note}{mark}"
+            )
+        if closest is None or similarity == 0:
+            lines.append("  no build resembles this deck")
         return lines
 
     def sections(self) -> list[tuple[str, str, list[str]]]:
@@ -195,6 +209,17 @@ class RatingReport:
         return _to_dict(self)
 
 
+def _pair_rows(result: FamilyResult) -> dict[str, tuple]:
+    """The reported row per pair label: confirmation when present (the finding's own half), else discovery."""
+    found: dict[str, tuple] = {}
+    for row in result.details:
+        found.setdefault(row.half, {})[f"{row.a} + {row.b}"] = row
+    rows = {}
+    for label in {f"{row.a} + {row.b}" for row in result.details}:
+        rows[label] = found.get("confirmation", {}).get(label) or found.get("discovery", {}).get(label)
+    return rows
+
+
 def _family_count(name: str, result: FamilyResult) -> str:
     return (
         f"{name}: {result.tests_run} tests run / {result.passed_discovery} passed discovery / "
@@ -206,12 +231,29 @@ def _cut_phrase(stat: CardStat) -> str:
     if stat.cut_delta is None:
         return "top-cut difference not available"
     delta = stat.cut_delta
+    if delta.factor == 0:
+        return f"top-cut difference not available ({delta.reason})"
     return f"top-cut {points(delta.shrunk)} points (likely {points(delta.low)} to {points(delta.high)})"
 
 
-def _pair_line(finding) -> str:
-    lift = math.exp(finding.estimate)
-    return f"  {finding.label}: lift {lift:.2f} (likely {finding.interval[0]:.2f} to {finding.interval[1]:.2f})"
+def _rate(value, interval, sample: int, noun: str) -> str:
+    if value is None:
+        return f"n/a ({sample} {noun})"
+    span = "" if interval is None else f" (likely {percent(interval[0])} to {percent(interval[1])})"
+    return f"{percent(value)}{span}, {sample} {noun}"
+
+
+def _lift_of(row) -> float:
+    return row.lift if row is not None else 0.0
+
+
+def _pair_line(finding, row) -> str:
+    if row is None:
+        return f"  {finding.label}: log odds {finding.estimate:+.3f} (likely {finding.interval[0]:.2f} to {finding.interval[1]:.2f} on the lift scale)"
+    return (
+        f"  {finding.label}: lift {row.lift:.2f} "
+        f"({row.both} decks with both, {row.only_a} only {row.a}, {row.only_b} only {row.b})"
+    )
 
 
 def _delta_dict(delta) -> dict | None:
@@ -242,6 +284,53 @@ def _finding_dict(finding) -> dict:
         "n_confirmation": finding.n_confirmation,
         "reason": finding.reason,
     }
+
+
+def _pair_family_dict(report: RatingReport) -> dict | None:
+    base = _family_dict(report.pairs)
+    if base is None or report.pairs is None:
+        return base
+    rows = _pair_rows(report.pairs)
+    findings = []
+    for finding in report.pairs.findings:
+        row = rows.get(finding.label)
+        entry = _finding_dict(finding)
+        entry["interval_on_lift"] = entry.pop("interval")
+        entry["log_odds"] = entry["estimate"]
+        entry.update(
+            {
+                "lift": _round(row.lift) if row else None,
+                "both": row.both if row else None,
+                "only_first": row.only_a if row else None,
+                "only_second": row.only_b if row else None,
+                "field_size": len(report.field),
+            }
+        )
+        findings.append(entry)
+    base["findings"] = findings
+    return base
+
+
+def _combo_family_dict(report: RatingReport) -> dict | None:
+    base = _family_dict(report.combos)
+    if base is None or report.combos is None:
+        return base
+    known = {detail.combo_id: detail for detail in report.combos.details}
+    deck = set(report.deck_cards) | {report.commander}
+    findings = []
+    for finding in report.combos.findings:
+        detail = known.get(finding.label.split(": ")[1])
+        entry = _finding_dict(finding)
+        entry.update(
+            {
+                "decks_running": detail.decks_running if detail else None,
+                "share_of_field": _round(detail.share) if detail else None,
+                "deck_runs_it": bool(detail and set(detail.pieces) <= deck),
+            }
+        )
+        findings.append(entry)
+    base["findings"] = findings
+    return base
 
 
 def _family_dict(result: FamilyResult | None) -> dict | None:
@@ -284,6 +373,7 @@ def _build_dict(build: Build) -> dict:
         else None,
         "games": build.games,
         "entries_with_cut_outcome": build.entries_with_cut_outcome,
+        "leader_cards": list(build.leader_cards),
         "basis": build.basis,
         "note": build.note,
     }
@@ -293,6 +383,10 @@ def _to_dict(report: RatingReport) -> dict:
     field = report.field
     start, end = field.snapshot_span if field.snapshot_span else (None, None)
     groups = report.groups
+    closest, similarity = report.closest()
+    warning = None
+    if len(field) < WEAK_FIELD:
+        warning = f"rating and association figures are weak below {WEAK_FIELD} decks ({len(field)} decks)"
     return {
         "commander": report.commander,
         "since_days": report.since_days,
@@ -307,7 +401,12 @@ def _to_dict(report: RatingReport) -> dict:
                 if None not in (entry.wins, entry.draws, entry.losses)
             ),
             "too_small": len(field) < NO_RATINGS,
+            "field_too_small": len(field) < NO_RATINGS,
+            "field_warning": warning,
         },
+        "warnings": [
+            {"kind": item.kind, "card": item.card, "detail": item.detail} for item in report.warnings
+        ],
         "ratings": [
             {
                 "name": stat.name,
@@ -340,10 +439,12 @@ def _to_dict(report: RatingReport) -> dict:
             "note": groups.note,
         },
         "associations": {
-            "pairs": _family_dict(report.pairs),
-            "combos": _family_dict(report.combos),
+            "pairs": _pair_family_dict(report),
+            "combos": _combo_family_dict(report),
             "combos_unavailable": report.combos_unavailable,
             "builds": [_build_dict(build) for build in report.builds],
+            "closest_build": closest.label if closest else None,
+            "closest_similarity": _round(similarity),
         },
         "credits": list(report.credits),
     }

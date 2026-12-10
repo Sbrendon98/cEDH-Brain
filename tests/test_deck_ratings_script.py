@@ -37,8 +37,9 @@ def deck_file(tmp_path, text):
 def test_a_missing_snapshot_exits_one_with_the_exact_message(tmp_path, capsys):
     path = deck_file(tmp_path, TEXT)
     assert script.main([str(path)]) == 1
-    expected = script.NO_SNAPSHOT.format(path=tmp_path / "data" / "topdeck" / "snapshot.jsonl.gz")
-    assert expected in capsys.readouterr().err
+    path = tmp_path / "data" / "topdeck" / "snapshot.jsonl.gz"
+    literal = f"no snapshot at {path}; run scripts/topdeck_fetch.py first"
+    assert literal in capsys.readouterr().err
 
 
 def test_an_unreadable_deck_exits_one(tmp_path, capsys):
@@ -87,3 +88,21 @@ def test_the_window_flag_changes_the_reported_window(tmp_path, capsys):
     assert script.main([str(path), "--since-days", "30"]) == 0
     out = capsys.readouterr().out
     assert "(30 days, exact)" in out
+
+
+def test_an_internal_error_propagates_out_of_main(monkeypatch, tmp_path):
+    store_snapshot(tmp_path)
+    path = deck_file(tmp_path, TEXT)
+
+    def broken(*args, **kwargs):
+        raise ValueError("bug in the report")
+
+    monkeypatch.setattr(script, "rating_report", broken)
+    with pytest.raises(ValueError, match="bug in the report"):
+        script.main([str(path)])
+
+
+def test_a_negative_window_is_rejected_by_the_parser(tmp_path):
+    path = deck_file(tmp_path, TEXT)
+    with pytest.raises(SystemExit):
+        script.main([str(path), "--since-days", "-5"])

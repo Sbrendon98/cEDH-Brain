@@ -11,6 +11,7 @@ from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.rating_report import rating_report
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.snapshot import Snapshot
+from cedh_brain.windows import positive_int
 from scripts.deck_report import SourceError, print_report, read_source
 
 FETCH = default_fetch
@@ -24,7 +25,7 @@ def make_store() -> CardStore:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="a deck link, a path to a text file, or - for text on standard input")
-    parser.add_argument("--since-days", type=int, default=180, help="field window before the newest saved tournament")
+    parser.add_argument("--since-days", type=positive_int, default=180, help="field window before the newest saved tournament")
     parser.add_argument("--refresh-combos", action="store_true", help="ask Commander Spellbook again")
     args = parser.parse_args(argv)
     try:
