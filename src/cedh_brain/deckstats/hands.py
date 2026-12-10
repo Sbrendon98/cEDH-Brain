@@ -33,11 +33,10 @@ def _choose(total: int, picked: int) -> int:
 def hypergeom_at_least_one(population: int, successes: int, draws: int) -> float:
     """Chance at least one success in ``draws`` cards from ``population``."""
     drawn = min(draws, population)
-    if successes <= 0 or drawn <= 0:
+    if drawn <= 0:
         return 0.0
-    if successes >= population:
-        return 1.0
-    return 1 - _choose(population - successes, drawn) / _choose(population, drawn)
+    misses = _choose(population - max(successes, 0), drawn)
+    return 1 - misses / _choose(population, drawn)
 
 
 def land_count_distribution(lands: int, library: int = 99, hand: int = 7) -> dict[int, float]:
@@ -64,7 +63,7 @@ def _kept_ways(
 ) -> int:
     ways = 0
     for kept_lands in range(min(lands, drawn, max_lands) + 1):
-        for kept_sources in range(min(other_sources, drawn - kept_lands) + 1):
+        for kept_sources in range(min(other_sources, drawn) + 1):
             if kept_lands + kept_sources < min_sources:
                 continue
             ways += (

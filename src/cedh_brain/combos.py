@@ -151,7 +151,7 @@ def _cache_path(cache_dir: Path, deck: Deck) -> Path:
         "commanders": [[item["card"], item["quantity"]] for item in body["commanders"]],
         "main": sorted([item["card"], item["quantity"]] for item in body["main"]),
     }
-    digest = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(key).encode()).hexdigest()
     return Path(cache_dir) / f"find-my-combos-{digest}.json"
 
 

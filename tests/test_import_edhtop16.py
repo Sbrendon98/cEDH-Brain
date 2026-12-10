@@ -108,3 +108,50 @@ def test_an_unreadable_page_becomes_an_import_error():
     fetch = SavedPage(b"\xff\xfe\x00\x00")
     with pytest.raises(ImportFailed, match="EDHTop16"):
         import_decklist_page(URL, fetch)
+
+
+def test_a_card_without_a_count_is_one_copy():
+    deck = parse_decklist_page(synth_page([{"card": {"name": "Sol Ring"}}], SISAY), URL)
+    assert [(card.name, card.quantity) for card in deck.cards] == [("Sol Ring", 1)]
+
+
+def test_page_data_that_starts_at_the_very_first_character_is_found():
+    page = (
+        '"decklistItems": '
+        + json.dumps([one_item("Sol Ring")])
+        + ', "commander": '
+        + json.dumps(SISAY)
+    )
+    deck = parse_decklist_page(page, URL)
+    assert [card.name for card in deck.cards] == ["Sol Ring"]
+    assert [card.name for card in deck.commanders] == ["Sisay, Weatherlight Captain"]
+
+
+@pytest.mark.parametrize("ending", ['"decklistItems":', '"decklistItems":  \n'])
+def test_a_page_cut_off_right_after_the_marker_is_an_import_error_not_a_crash(ending):
+    with pytest.raises(ImportFailed, match="holds no decklist"):
+        parse_decklist_page("<html>" + ending, URL)
+
+
+def test_brackets_and_braces_inside_strings_do_not_end_the_value():
+    items = [one_item("Odd ] } name"), one_item("Odd [ { name")]
+    deck = parse_decklist_page(synth_page(items, SISAY), URL)
+    assert [card.name for card in deck.cards] == ["Odd ] } name", "Odd [ { name"]
+
+
+def test_an_escaped_quote_does_not_end_a_string():
+    items = [one_item('Say "stop] now'), one_item("Plain")]
+    deck = parse_decklist_page(synth_page(items, SISAY), URL)
+    assert [card.name for card in deck.cards] == ['Say "stop] now', "Plain"]
+
+
+def test_an_escaped_backslash_before_a_quote_does_end_the_string():
+    items = [one_item("Ends with a backslash\\"), one_item("Next ] card")]
+    deck = parse_decklist_page(synth_page(items, SISAY), URL)
+    assert [card.name for card in deck.cards] == ["Ends with a backslash\\", "Next ] card"]
+
+
+def test_an_empty_string_as_the_first_string_of_the_value_is_understood():
+    items = [{"": "", **one_item("Sol Ring")}, one_item("Odd ] name")]
+    deck = parse_decklist_page(synth_page(items, SISAY), URL)
+    assert [card.name for card in deck.cards] == ["Sol Ring", "Odd ] name"]

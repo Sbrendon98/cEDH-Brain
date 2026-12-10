@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -431,6 +432,22 @@ def test_a_card_tagged_counterspell_and_removal_counts_once_per_copy():
     result = profile_facts(deck, tag_summary(deck), report_of(), composition(deck))
 
     assert result.interaction == 3
+
+
+def test_a_tagged_name_that_is_not_in_the_deck_adds_no_interaction():
+    deck = profile_deck()
+    tags = tag_summary(deck)
+    tags = replace(
+        tags,
+        cards={**tags.cards, "counterspell": (*tags.cards["counterspell"], "Ghost")},
+        free={**tags.free, "always": (*tags.free["always"], "Ghost")},
+    )
+    baseline = profile_facts(deck, tag_summary(deck), report_of(), composition(deck))
+
+    result = profile_facts(deck, tags, report_of(), composition(deck))
+
+    assert result.interaction == baseline.interaction
+    assert result.free_interaction == baseline.free_interaction
 
 
 def test_unknown_average_mana_value_is_kept_as_none():

@@ -8,6 +8,7 @@ import pytest
 
 from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
+from cedh_brain.deckstats import report as report_module
 from cedh_brain.deckstats.hands import hand_odds
 from cedh_brain.deckstats.profile import PLAY_STYLE_RULES
 from cedh_brain.deckstats.report import CARD_CREDIT, EDHTOP16_CREDIT, deck_report, percent
@@ -358,3 +359,59 @@ def test_the_missing_line_counts_copies_and_the_counted_section_says_what_is_lef
     assert "Cards without Scryfall data are not categorised: 1 card (2 copies; Forest)" in counted
     assert report.to_dict()["missing"] == [{"name": "Forest", "copies": 2}]
     assert not any(line.startswith("Cards without Scryfall data") for line in lines_of(report_for(tmp_path / "ok"), "Counted"))
+
+
+def test_the_composition_lines_state_the_counts_and_order_the_types(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Composition")
+    assert "Main deck: 8 cards, 3 lands and 5 nonlands (8 with card data, exact)" in lines
+    assert line_starting(lines, "Card types:").startswith(
+        "Card types: Artifact:3 Land:3 Instant:2 (8 cards with card data; "
+    )
+
+
+def test_card_types_with_equal_counts_are_listed_by_name(tmp_path):
+    source = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n1 Forest\n1 Sol Ring\n1 Counterspell\n"
+    lines = lines_of(report_for(tmp_path, source=source), "Composition")
+    assert line_starting(lines, "Card types:").startswith("Card types: Artifact:1 Instant:1 Land:1 (3 cards")
+
+
+def test_the_share_lines_are_percentages_and_the_other_pip_lines_are_counts(tmp_path):
+    mana = lines_of(report_for(tmp_path), "Mana")
+    assert line_starting(mana, "Pip share:").startswith("Pip share: W:0.0% U:66.7% B:0.0% R:0.0% G:33.3% (")
+    assert line_starting(mana, "Source share:").startswith("Source share: W:0.0% U:33.3% B:0.0% R:0.0% G:66.7% (")
+    assert line_starting(mana, "Land sources:").startswith("Land sources: W:0 U:1 B:0 R:0 G:2 (")
+    assert line_starting(mana, "All sources:").startswith("All sources: W:0 U:1 B:0 R:0 G:2 (")
+
+
+def test_free_spells_add_the_always_and_the_conditionally_free(tmp_path):
+    store = small_store()
+    store.cards["Mox Opal"] = card("Mox Opal", mana_cost="{0}", type_line="Artifact", produced_mana=("W",))
+    store.cards["Force of Will"] = card(
+        "Force of Will",
+        mana_cost="{3}{U}{U}",
+        type_line="Instant",
+        oracle_text=(
+            "You may pay 1 life and exile a blue card from your hand rather than pay "
+            "this spell's mana cost.\nCounter target spell."
+        ),
+    )
+    report = report_for(tmp_path, source=TEXT + "1 Mox Opal\n1 Force of Will\n", store=store)
+    line = line_starting(lines_of(report, "Counted"), "Free spells:")
+    assert line.startswith("Free spells: 2 cards (by copies; 1 always free, 1 conditionally free; rule:")
+
+
+def test_colour_access_is_on_the_play_so_turn_one_sees_seven_cards(tmp_path):
+    lines = lines_of(report_for(tmp_path), "Opening hands")
+    assert line_starting(lines, "Access to U on the play").startswith(
+        "Access to U on the play (1 land source, 1 source in 8 cards): "
+        "turn 1 87.5% lands / 87.5% any source, turn 2 100.0% lands / 100.0% any source, "
+        "turn 3 100.0% lands / 100.0% any source (exact)"
+    )
+
+
+def test_a_colour_with_a_single_listed_turn_still_prints_its_access_line(tmp_path, monkeypatch):
+    monkeypatch.setattr(report_module, "ACCESS_TURNS", (1,))
+    lines = lines_of(report_for(tmp_path), "Opening hands")
+    assert line_starting(lines, "Access to U on the play").startswith(
+        "Access to U on the play (1 land source, 1 source in 8 cards): turn 1 87.5% lands / 87.5% any source (exact)"
+    )

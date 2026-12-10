@@ -45,6 +45,7 @@ def test_hypergeom_at_least_one_counts_the_complement():
     assert hypergeom_at_least_one(99, 0, 7) == 0.0
     assert hypergeom_at_least_one(99, 99, 7) == 1.0
     assert hypergeom_at_least_one(10, 5, 2) == pytest.approx(1 - 10 / 45)
+    assert hypergeom_at_least_one(10, -3, 2) == 0.0
     assert 1 - 10 / 45 == pytest.approx(0.7777777777777778)
 
 
@@ -52,6 +53,29 @@ def test_hypergeom_never_divides_by_zero_on_a_tiny_library():
     assert hypergeom_at_least_one(5, 2, 7) == 1.0
     assert hypergeom_at_least_one(5, 0, 7) == 0.0
     assert hypergeom_at_least_one(10, 3, 0) == 0.0
+
+
+def test_hypergeom_one_success_or_one_draw_is_the_plain_ratio():
+    assert hypergeom_at_least_one(10, 1, 2) == pytest.approx(0.2)
+    assert hypergeom_at_least_one(10, 3, 1) == pytest.approx(0.3)
+
+
+def test_hypergeom_without_a_draw_is_never_a_success_even_when_every_card_is_one():
+    assert hypergeom_at_least_one(10, 10, 0) == 0.0
+    assert hypergeom_at_least_one(10, 11, 0) == 0.0
+    assert hypergeom_at_least_one(0, 5, 3) == 0.0
+    assert hypergeom_at_least_one(0, 0, 0) == 0.0
+
+
+def test_hypergeom_when_every_card_is_a_success_one_draw_is_enough():
+    assert hypergeom_at_least_one(10, 10, 1) == 1.0
+    assert hypergeom_at_least_one(10, 12, 1) == 1.0
+    assert hypergeom_at_least_one(4, 4, 9) == 1.0
+
+
+def test_hypergeom_cannot_draw_more_cards_than_the_population_holds():
+    assert hypergeom_at_least_one(5, 1, 50) == 1.0
+    assert hypergeom_at_least_one(5, 4, 5) == 1.0
 
 
 def test_land_count_distribution_is_the_hypergeometric_over_zero_to_seven():
@@ -64,6 +88,11 @@ def test_land_count_distribution_is_the_hypergeometric_over_zero_to_seven():
 
 def test_land_count_distribution_of_a_landless_deck_is_all_at_zero():
     assert land_count_distribution(0, 99, 7) == pytest.approx({0: 1.0, **{lands: 0.0 for lands in range(1, 8)}})
+
+
+def test_land_count_distribution_of_an_impossible_library_is_zero_for_every_hand_size_count():
+    assert land_count_distribution(0, -1, 7) == {count: 0.0 for count in range(8)}
+    assert land_count_distribution(0, -1, 3) == {count: 0.0 for count in range(4)}
 
 
 def test_land_count_distribution_draws_the_whole_of_a_library_smaller_than_the_hand():

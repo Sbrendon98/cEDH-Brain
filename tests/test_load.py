@@ -68,3 +68,24 @@ def test_plain_text_parses_without_any_request():
     deck = load_deck("1 Sol Ring\n1 Island\n// Commander\n1 Kinnan, Bonder Prodigy", refusing)
     assert deck.importer == "text"
     assert deck.card_count() == 3
+
+
+def test_an_edhtop16_link_that_is_not_a_decklist_page_is_unsupported():
+    fetch = Recorder()
+    for link in (
+        "https://edhtop16.com/tournament/mana-masters-winter-2026",
+        "https://edhtop16.com/commander/Sisay",
+    ):
+        with pytest.raises(ImportFailed, match="unsupported link"):
+            load_deck(link, fetch)
+    assert fetch.calls == []
+
+
+def test_a_decklist_shaped_path_on_another_host_is_not_read_as_edhtop16():
+    fetch = Recorder()
+    with pytest.raises(ImportFailed, match="unsupported link"):
+        load_deck("https://example.com/tournament/abc/decklist/def", fetch)
+    assert fetch.calls == []
+    deck = load_deck("https://moxfield.com/tournament/abc/decklist/def", fetch)
+    assert deck.importer == "spellbook"
+    assert all("edhtop16" not in url for url, headers, body in fetch.calls)

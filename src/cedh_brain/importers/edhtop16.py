@@ -25,6 +25,15 @@ def _string_index(html: str, marker: str) -> int | None:
     return index
 
 
+def _string_state(char: str, escaped: bool) -> tuple[bool, bool]:
+    """After one character inside a JSON string: (still inside the string, next character escaped)."""
+    if escaped:
+        return True, False
+    if char == "\\":
+        return True, True
+    return char != '"', False
+
+
 def _matching_json(html: str, start: int, open_char: str, close_char: str) -> str | None:
     """The JSON value from an opening bracket to its match, quotes understood."""
     depth = 0
@@ -33,14 +42,8 @@ def _matching_json(html: str, start: int, open_char: str, close_char: str) -> st
     for index in range(start, len(html)):
         char = html[index]
         if in_string:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == '"':
-                in_string = False
-            continue
-        if char == '"':
+            in_string, escaped = _string_state(char, escaped)
+        elif char == '"':
             in_string = True
         elif char == open_char:
             depth += 1
@@ -54,7 +57,7 @@ def _matching_json(html: str, start: int, open_char: str, close_char: str) -> st
 def _page_value(html: str, marker: str, open_char: str) -> dict | list | None:
     """One JSON value from the page data, or None when the page lacks it."""
     start = _string_index(html, marker)
-    if start is None or html[start] != open_char:
+    if start is None or html[start : start + 1] != open_char:
         return None
     text = _matching_json(html, start, open_char, "]" if open_char == "[" else "}")
     if text is None:
