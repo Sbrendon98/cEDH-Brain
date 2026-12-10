@@ -7,6 +7,7 @@ after every known one), then by tournament name and player name, which keep the 
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Iterable
 
@@ -28,13 +29,8 @@ class BestResult:
 
 
 def _order(entry: FieldEntry) -> tuple:
-    return (
-        -entry.tournament_size,
-        entry.wins is None,
-        -(entry.wins or 0),
-        entry.tournament_name,
-        entry.player_name,
-    )
+    wins = math.inf if entry.wins is None else -entry.wins
+    return (-entry.tournament_size, wins, entry.tournament_name, entry.player_name)
 
 
 def best_results(
