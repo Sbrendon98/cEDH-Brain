@@ -59,6 +59,7 @@ Notes:
 | Saved primer for a deck | `scripts/primer.py DECK [window flags] [--refresh-combos] [--narrative PATH]` or `scripts/primer.py --deck-id ID [--version N] [...]` | Calculated sections regenerate on each run; narrative sections are shown marked STALE when the deck changed (a saved deck names the version). See `agents.md`. |
 | Write a narrative section of a primer | `scripts/primer.py DECK --narrative PATH --set-section TITLE --text-file PATH\|-` (also with `--deck-id ID`) | The builder agent's only write. Stamps the section with the deck's fingerprint and, for a saved deck, the version. |
 
+| A picture of the numbers for the chat | `scripts/chart.py ratings\|composition\|curve DECK [window flags] [--json]` | inline SVG plus the text table twin; unknowns stay "n/a (reason)". Numbers come from the same report objects as the page. |
 | The builder's pending suggestions for a saved deck | `scripts/suggest.py add DECK_ID --out CARD --in CARD --reason TEXT --author builder`; `list DECK_ID [--status pending\|applied\|dismissed\|stale]`; `show DECK_ID SUGGESTION_ID` | one line per suggestion: id, status, base version, out, in, author, reason. Adding one changes nothing about the deck. |
 
 ## Maintenance (not a deck question)
@@ -66,6 +67,8 @@ Notes:
 | Question | Command | Notes |
 |---|---|---|
 | Watch a mutation gate run | `scripts/mutate_progress.py --mutator <mutator> [mutator flags] <file>...` | A developer tool for the quality gates; nothing a deck answer uses. Exits 0 when every mutant is killed. |
+| Check the statistics by simulation | `scripts/lab_calibrate.py [--quick] [--json] [--profile]` | The calibration lab (plan 6b): a developer tool for checking our own statistics; nothing a deck answer quotes. |
+| Preview the chart drawings in a browser | `scripts/chart_demo.py DECK [--out PATH]` | Writes an HTML file with the chart SVGs; a developer tool, not a chat answer. |
 
 ## Coverage check
 

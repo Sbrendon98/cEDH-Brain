@@ -2,6 +2,10 @@
 
 Use one form per idea. Numbers always come from a script's output; a chart never adds a number of its own.
 
+- **A rating list drawn:** `scripts/chart.py ratings DECK [--since-days N | --all-time] [--min-players N]` prints
+  the forest of shrunk win-rate differences (inline SVG) with its text table beneath; `--json` prints the chart data.
+- **Composition against the field drawn:** `scripts/chart.py composition DECK`; the mana curve with the field's
+  middle half: `scripts/chart.py curve DECK`. One picture per question, at most, and always the table beneath it.
 - **A comparison of two decks:** a table with one row per statistic, columns for each deck and the difference, and the
   label in the row name or a separate column. Keep "n/a (reason)" as written.
 - **A rating list:** a table of card, rating word, win-rate difference with its likely range, decks behind it.

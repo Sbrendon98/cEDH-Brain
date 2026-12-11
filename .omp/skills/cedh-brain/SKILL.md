@@ -50,6 +50,7 @@ Use the routing table in `references/routing.md`; it names the exact command and
 | How do two decks differ? | `scripts/deck_compare.py` |
 | What does the rules text or a ruling say? | `scripts/card_rules.py`, then the judge agent |
 | Should the deck change? | the builder agent (`references/agents.md`) |
+| A picture of the numbers | `scripts/chart.py` (`references/visuals.md`) |
 
 Deck questions that need opinion or rules interpretation go to an agent (`references/agents.md`); the agent gets only
 the script output it needs.
