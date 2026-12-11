@@ -247,3 +247,18 @@ def test_two_rate_limits_print_how_long_to_wait_and_exit_one(tmp_path, monkeypat
     monkeypatch.setattr(script, "make_store", lambda: CardStore(tmp_path / "cards", limited, wait=wait, clock=lambda: now[0]))
     fails(capsys, [str(one_card_file(tmp_path))], "cannot read card data: Scryfall is rate-limiting requests; try again after 51 seconds")
     assert waits == [51.0]
+
+
+def test_json_carries_the_same_sections_as_the_text_report(small, deck_file, capsys):
+    assert script.main([str(deck_file)]) == 0
+    text_titles = [line for line in capsys.readouterr().out.splitlines() if line.startswith("== ")]
+    assert script.main([str(deck_file), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    json_titles = [f"== {section['title']} [{section['basis']}] ==" for section in data["sections"]]
+    assert json_titles == text_titles
+
+
+def test_json_numbers_are_the_text_numbers(small, deck_file, capsys):
+    assert script.main([str(deck_file), "--json"]) == 0
+    lines = [line for section in json.loads(capsys.readouterr().out)["sections"] for line in section["lines"]]
+    assert "Mana curve: 0:0 1:2 2:1 3:2 4:0 5:0 6:0 7+:0 (5 nonland cards, exact)" in lines
