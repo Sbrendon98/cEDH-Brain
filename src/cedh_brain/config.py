@@ -16,6 +16,10 @@ def decks_dir() -> Path:
     return data_dir() / "decks"
 
 
+def suggestions_dir() -> Path:
+    return data_dir() / "suggestions"
+
+
 def snapshot_path(root: Path | None = None) -> Path:
     return (data_dir() if root is None else root) / "topdeck" / "snapshot.jsonl.gz"
 

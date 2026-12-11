@@ -24,3 +24,8 @@ def test_snapshot_path_is_under_the_data_dir(tmp_path, monkeypatch):
 def test_decks_dir_is_under_the_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("CEDH_BRAIN_DATA", str(tmp_path))
     assert config.decks_dir() == tmp_path / "decks"
+
+
+def test_suggestions_dir_is_under_the_data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("CEDH_BRAIN_DATA", str(tmp_path))
+    assert config.suggestions_dir() == tmp_path / "suggestions"

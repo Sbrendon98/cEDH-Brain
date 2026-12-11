@@ -23,8 +23,8 @@ def entry_from_dict(data: Mapping[str, Any]) -> CardEntry:
         name=text_field(data, "name"),
         quantity=count_field(data, "quantity"),
         board=text_field(data, "board"),
-        printing=_optional_text(data, "printing"),
-        set_code=_optional_text(data, "set_code"),
+        printing=optional_text_field(data, "printing"),
+        set_code=optional_text_field(data, "set_code"),
         tags=None if tags is None else _texts(tags, "tags"),
     )
 
@@ -44,8 +44,8 @@ def deck_from_dict(data: Mapping[str, Any]) -> Deck:
     return Deck(
         commanders=_entries(data["commanders"]),
         cards=_entries(data["cards"]),
-        source_url=_optional_text(data, "source_url"),
-        importer=_optional_text(data, "importer"),
+        source_url=optional_text_field(data, "source_url"),
+        importer=optional_text_field(data, "importer"),
         extra_boards={board: _entries(entries) for board, entries in _mapping(data["extra_boards"]).items()},
         warnings=_texts(data["warnings"], "warnings"),
     )
@@ -71,7 +71,7 @@ def count_field(data: Mapping[str, Any], key: str) -> int:
     return _field(data, key, _is_count, "a whole number")
 
 
-def _optional_text(data: Mapping[str, Any], key: str) -> str | None:
+def optional_text_field(data: Mapping[str, Any], key: str) -> str | None:
     return _field(data, key, lambda value: value is None or _is_text(value), "text or null")
 
 
