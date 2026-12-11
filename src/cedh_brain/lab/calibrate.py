@@ -15,8 +15,11 @@ Tables:
   how often a zero-effect card pair passes the card-pair family (Benjamini-Hochberg plus the held-out check).
 - ``power``: the share of runs in which a card of +1, +2 or +3 points is rated Strong, by decks with the card, and
   the smallest effect found in at least 80% of runs.
+- ``power_population``: the same power for a fixed 240 decks with the card, against the number of other cards in the
+  field, which shows how much rating power depends on the field's card population.
 - ``few_players``: coverage of the clustered interval of a card held by 3, 4, 5 or 8 players, computed without the
-  5-player minimum so that every side size has an interval; it shows where the 5-player rule is justified.
+  5-player minimum so that every side size has an interval, once with the strong skill spread and once with none; it
+  shows where the 5-player rule is justified.
 
 ``run_all`` returns the tables; ``render`` prints one as text, ``Table.to_dict`` gives plain JSON data.
 """
@@ -43,9 +46,13 @@ STRONG = "Strong"
 SUB_OPTIMAL = "Sub-optimal"
 POWER_EFFECTS = (0.01, 0.02, 0.03)
 POWER_SIZES = (20, 30, 60, 120, 240)
+POPULATION_EFFECTS = (0.03, 0.06)
+POPULATION_COUNTS = (11, 100)
+POPULATION_DECKS_WITH = 240
+POPULATION_RUNS = 150  # the population table caps the runs: its wide fields are the slow ones
 FEW_SIDES = (3, 4, 5, 8)
 FEW_PLAYERS = 100
-FEW_SKILL = 0.08
+FEW_SKILLS = (0.08, 0.0)  # the clustered case, then the no-spread control with the same few holders
 BIG_EFFECT = 0.04
 SHRINK_BINS = ((30, 99), (100, 199), (200, None))  # decks with the card, lower and upper bound (None: no upper)
 REAL_PLAYERS = 3500
@@ -70,7 +77,16 @@ SCENARIOS = (
 )
 POWER_SCENARIOS = (NO_CLUSTERING, STRONG_CLUSTERING)
 COVERAGE_CARDS = (PlantedCard("Null card", 0.20), PlantedCard("Up card", 0.35, 0.02), PlantedCard("Down card", 0.50, -0.02))
-NULL_CARDS = tuple(PlantedCard(f"Null {k:02d}", round(0.15 + 0.045 * k, 3)) for k in range(11))
+
+
+def _nulls(count: int) -> tuple[PlantedCard, ...]:
+    """Zero-effect cards with play rates spread over 0.15 to 0.60; 11 of them are the standard field."""
+    if count < 2:
+        raise ValueError("a null-card population needs at least 2 cards")
+    return tuple(PlantedCard(f"Null {k:02d}", round(0.15 + 0.45 * k / (count - 1), 3)) for k in range(count))
+
+
+NULL_CARDS = _nulls(11)
 SHRINK_CARDS = NULL_CARDS + (PlantedCard("Big card", 0.30, 0.06),)
 
 
@@ -337,11 +353,15 @@ def power_of(
     seed: int = 1,
     decks: int = DECKS,
     scenario: Scenario = STRONG_CLUSTERING,
+    others: int = 11,
 ) -> float | None:
-    """The share of runs in which a planted card of ``effect`` held by ``decks_with`` decks is rated Strong."""
+    """The share of runs in which a planted card of ``effect`` held by ``decks_with`` decks is rated Strong.
+
+    ``others`` is the number of zero-effect cards in the field beside the test card.
+    """
     if runs == 0:
         return None
-    cards = NULL_CARDS + (PlantedCard("Test card", decks_with / decks, effect),)
+    cards = _nulls(others) + (PlantedCard("Test card", decks_with / decks, effect),)
     found = 0
     for s in _seeds(runs, seed):
         stat = card_stats(_field(scenario, decks, s, cards).field, ["Test card"])["Test card"]
@@ -380,6 +400,33 @@ def power_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
     )
 
 
+def population_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
+    """Power with a fixed number of decks with the card, against the number of other cards in the field."""
+    runs = min(runs, POPULATION_RUNS)
+    rows = []
+    for scenario in POWER_SCENARIOS:
+        for count in POPULATION_COUNTS:
+            powers = {
+                effect: power_of(
+                    effect, POPULATION_DECKS_WITH, runs=runs, seed=seed, decks=decks, scenario=scenario, others=count
+                )
+                for effect in POPULATION_EFFECTS
+            }
+            rows.append((scenario.name, count, *powers.values()))
+    return Table(
+        "power_population",
+        "Power against the number of other cards in the field",
+        ("scenario", "other cards", "found at +3 (240 decks)", "found at +6 (240 decks)"),
+        tuple(rows),
+        (
+            "With many mostly-null cards the estimated between-card spread is 0, every card is pulled to the average, "
+            "and a lone standout is never rated Strong: rating power depends on the field's card population, not only "
+            "on the card's own effect. Runs per cell are capped at "
+            f"{POPULATION_RUNS}.",
+        ),
+    )
+
+
 # --- few players ------------------------------------------------------------------------------------------------
 
 
@@ -393,14 +440,14 @@ def _clustered_difference(field: CommanderField, name: str) -> tuple[float, floa
     return difference.delta, difference.se, difference.with_.clusters
 
 
-def _side_row(side: int, runs: int, seed: int, decks: int) -> tuple:
+def _side_row(side: int, skill_sd: float, runs: int, seed: int, decks: int) -> tuple:
     scored = covered = 0
     clusters: list[int] = []
     for s in _seeds(runs, seed):
         spec = FieldSpec(
             decks=decks,
             players=FEW_PLAYERS,
-            skill_sd=FEW_SKILL,
+            skill_sd=skill_sd,
             cards=(PlantedCard("Holder card", 0.9, 0.0, holders=side),),
             seed=s,
         )
@@ -416,6 +463,7 @@ def _side_row(side: int, runs: int, seed: int, decks: int) -> tuple:
         covered += int(low <= truth <= high)
     return (
         side,
+        skill_sd,
         runs,
         mean(clusters) if clusters else None,
         scored,
@@ -426,11 +474,13 @@ def _side_row(side: int, runs: int, seed: int, decks: int) -> tuple:
 
 
 def few_player_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
+    rows = [_side_row(side, skill, runs, seed, decks) for skill in FEW_SKILLS for side in FEW_SIDES]
     return Table(
         "few_players",
         "Few-player rule: coverage of the clustered interval by the players holding a card",
         (
             "players holding the card",
+            "skill spread",
             "card runs",
             "mean players with the card",
             "scored",
@@ -439,11 +489,12 @@ def few_player_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
             "95% low",
             "95% high",
         ),
-        tuple(_side_row(side, runs, seed, decks) for side in FEW_SIDES),
+        tuple(rows),
         (
             "The clustered interval without plan 5's 5-player minimum, so every side size has one. analyse_package prints "
-            "an interval only from 5 players a side. The rule is justified at the smallest side size whose coverage is "
-            "near 95%; coverage under 90% is a finding.",
+            "an interval only from 5 players a side. Skill spread 0.0 is the no-clustering control with the same few "
+            "holders. The rule is justified at the smallest side size whose coverage is near 95%; coverage under 90% is "
+            "a finding.",
         ),
     )
 
@@ -463,6 +514,7 @@ def run_all(*, runs: int = DEFAULT_RUNS, seed: int = 1, quick: bool = False) -> 
         ratings,
         pairs,
         power_table(runs=runs, seed=seed),
+        population_table(runs=runs, seed=seed),
         few_player_table(runs=runs, seed=seed),
     ]
 

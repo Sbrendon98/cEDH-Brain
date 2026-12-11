@@ -9,6 +9,7 @@ from cedh_brain.lab.calibrate import (
     Scenario,
     coverage_table,
     few_player_table,
+    population_table,
     power_of,
     render,
     run_all,
@@ -22,6 +23,7 @@ EXPECTED_KEYS = {
     "false_ratings",
     "false_pairs",
     "power",
+    "power_population",
     "few_players",
 }
 
@@ -66,9 +68,29 @@ def test_a_planted_three_point_effect_is_found_more_often_than_a_one_point_effec
     assert three > one
 
 
-def test_the_few_player_table_has_a_row_for_each_side_size():
+def test_the_few_player_table_has_a_row_for_each_side_size_and_skill():
     table = few_player_table(runs=2, seed=1, decks=400)
-    assert [row[0] for row in table.rows] == [3, 4, 5, 8]
+    assert [row[0] for row in table.rows] == [3, 4, 5, 8, 3, 4, 5, 8]
+    assert [row[1] for row in table.rows] == [0.08, 0.08, 0.08, 0.08, 0.0, 0.0, 0.0, 0.0]
+
+
+def test_a_lone_effect_loses_its_power_in_a_big_null_field():
+    found = power_of(0.06, 240, runs=10, seed=1, scenario=NO_CLUSTERING, others=11)
+    lost = power_of(0.06, 240, runs=10, seed=1, scenario=NO_CLUSTERING, others=100)
+    assert found == 0.6  # pinned: seeds 1 to 10, 11 other cards
+    assert lost == 0.0  # pinned: the same seeds with 100 other cards find it never
+
+
+def test_the_population_table_has_a_row_per_scenario_and_population():
+    table = population_table(runs=2, seed=1)
+    assert [row[:2] for row in table.rows] == [
+        ("no clustering (400 players)", 11),
+        ("no clustering (400 players)", 100),
+        ("strong clustering (100 players)", 11),
+        ("strong clustering (100 players)", 100),
+    ]
+    for row in table.rows:
+        assert len(row) == 4
 
 
 def test_render_prints_the_title_and_every_column_name():
