@@ -1,0 +1,197 @@
+"""Tests for the mutation-run progress wrapper. Never runs the real mutator."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import mutate_progress as mp  # noqa: E402
+
+
+def test_bar_at_zero_mid_and_full():
+    assert mp.render(0, 40, 0, 0, 0) == "[----------]   0%   0/40  killed 0, survived 0  elapsed 0s"
+    assert mp.render(17, 40, 16, 1, 92) == "[####------]  42%  17/40  killed 16, survived 1  elapsed 1m32s"
+    assert mp.render(40, 40, 40, 0, 125) == "[##########] 100%  40/40  killed 40, survived 0  elapsed 2m5s"
+
+
+def test_bar_without_a_total():
+    line = mp.render(17, None, 3, 1, 5, reason="scan produced no site count")
+    assert "17/?" in line and "scan produced no site count" in line and "%" not in line
+
+
+def test_exit_code_passes_through():
+    def spawn(cmd, on_stdout, on_stderr):
+        on_stdout("KILLED     src/a.py:7 == -> !=")
+        on_stdout("SURVIVED   src/a.py:9 == -> !=")
+        return 3
+
+    out: list[str] = []
+    code = mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (2, None)},
+    )
+    assert code == 3
+
+
+def test_survivors_are_listed_with_lines_and_repeated_at_the_end():
+    def spawn(cmd, on_stdout, on_stderr):
+        on_stdout("KILLED     src/a.py:7 == -> !=")
+        on_stdout("SURVIVED   src/a.py:9 == -> !=")
+        on_stdout("SURVIVED   src/a.py:12 + -> -")
+        return 3
+
+    out: list[str] = []
+    mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (3, None)},
+    )
+    text = "\n".join(out)
+    assert "SURVIVED src/a.py:9 == -> !=" in text
+    assert "SURVIVED src/a.py:12 + -> -" in text
+    # the final summary repeats the survivors
+    assert text.count("SURVIVED src/a.py:9") == 2
+
+
+def test_non_terminal_output_is_throttled_to_one_line_per_ten_seconds():
+    lines = [f"KILLED     src/a.py:{n} x -> y" for n in range(1, 11)]
+
+    def spawn(cmd, on_stdout, on_stderr):
+        for line in lines:
+            on_stdout(line)
+
+    now = [0.0]
+
+    def clock():
+        now[0] += 0.1  # lines arrive well inside any 10s window
+        return now[0]
+
+    out: list[str] = []
+    mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (10, None)},
+        clock=clock,
+    )
+    progress = [line for line in out if line.startswith("[")]
+    assert len(progress) == 1  # only the final line, no periodic refreshes
+
+
+def test_terminal_output_refreshes_often():
+    def spawn(cmd, on_stdout, on_stderr):
+        for n in range(1, 6):
+            on_stderr(f"src/a.py:{n} x -> y")
+        return 0
+
+    out: list[str] = []
+    mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=True,
+        spawn=spawn,
+        scan_results={"src/a.py": (5, None)},
+    )
+    assert out[-1].startswith("[#####") and "5/5" in out[-1]
+
+
+def test_counts_started_mutants_from_stderr_and_statuses_from_stdout():
+    def spawn(cmd, on_stdout, on_stderr):
+        on_stderr("+ (src) pytest -q")  # baseline, not a mutant
+        on_stderr("src/a.py:1 x -> y")
+        on_stderr("src/a.py:2 x -> y")
+        on_stdout("KILLED     src/a.py:1 x -> y")
+        return 0
+
+    out: list[str] = []
+    mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (4, None)},
+    )
+    final = [line for line in out if line.startswith("[")][-1]
+    assert "2/4" in final and "killed 1" in final
+
+
+def test_missing_total_is_reported_and_still_counts():
+    def spawn(cmd, on_stdout, on_stderr):
+        on_stdout("KILLED     src/a.py:7 x -> y")
+        return 0
+
+    out: list[str] = []
+    code = mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (None, "scan produced no site count")},
+    )
+    final = [line for line in out if line.startswith("[")][-1]
+    assert "1/?" in final and "scan produced no site count" in final
+    assert code == 0
+
+
+def test_skipped_source_bytes_moved_counts_as_survived():
+    def spawn(cmd, on_stdout, on_stderr):
+        on_stderr("src/a.py:1 x -> y")
+        on_stderr("Skipped src/a.py:1 x -> y; source bytes moved")
+        return 0
+
+    out: list[str] = []
+    mp.run_files(
+        ["src/a.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (1, None)},
+    )
+    final = [line for line in out if line.startswith("[")][-1]
+    assert "survived 1" in final
+
+
+def test_several_files_show_per_file_and_overall_bars():
+    def spawn(cmd, on_stdout, on_stderr):
+        on_stdout(f"KILLED     {cmd[-1]}:1 x -> y")
+        return 0
+
+    out: list[str] = []
+    code = mp.run_files(
+        ["src/a.py", "src/b.py"],
+        [],
+        "mutator",
+        out=out.append,
+        terminal=False,
+        spawn=spawn,
+        scan_results={"src/a.py": (1, None), "src/b.py": (3, None)},
+    )
+    text = "\n".join(out)
+    assert "src/a.py" in text and "src/b.py" in text
+    assert "overall" in text and "2/4" in text
+    assert code == 0
+
+
+def test_scan_output_is_parsed_from_the_real_format():
+    assert mp.scan_total_from_text("Scan: 40 mutation sites in src/a.py\n") == 40
+    assert mp.scan_total_from_text("No source files to mutate.\n") is None
