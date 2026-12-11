@@ -8,13 +8,13 @@ clustered ratio and difference as the card ratings. Everything reads "decks that
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable
 
 from cedh_brain.commanders import commander_names
-from cedh_brain.field.estimates import normal_interval, proportion
+from cedh_brain.field.estimates import Ratio, normal_interval, proportion
 from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry
-from cedh_brain.field.ratings import Sums, cluster_sums, compare_sums
+from cedh_brain.field.ratings import RatingRules, Sums, cluster_sums, compare_sums
 from cedh_brain.field.summary import (
     CONVERSION_SCALE,
     EntryItems,
@@ -26,6 +26,8 @@ from cedh_brain.field.summary import (
 )
 from cedh_brain.snapshot import front_face
 
+MIN_PLAYERS = RatingRules().min_players
+NEEDS_PLAYERS = f"needs at least {MIN_PLAYERS} players with a known result on each side"
 ANECDOTAL_BELOW = 10
 SOLID_FROM = 30
 EVIDENCE_RULE = (
@@ -42,13 +44,22 @@ READING = (
 
 @dataclass(frozen=True)
 class Comparison:
-    """A figure of the matching decks, the same figure of the rest, and their difference with its 95% interval."""
+    """A figure of the matching decks, the same figure of the rest, and their difference with its 95% interval.
+
+    The difference and its interval are printed only when each side has ``MIN_PLAYERS`` players with a known result;
+    below that a side keeps its plain value without an interval, and the difference is None.
+    """
 
     with_: Figure
     rest: Figure
     delta: float | None
     low: float | None
     high: float | None
+
+    @property
+    def reason(self) -> str | None:
+        """Why the difference is unknown, or None when printed: a missing difference is always a side under the minimum."""
+        return None if self.delta is not None else NEEDS_PLAYERS
 
 
 @dataclass(frozen=True)
@@ -122,17 +133,21 @@ def package_roles(
     return roles
 
 
+def _side(ratio: Ratio, scale: float, lone_value: bool) -> Figure:
+    """A side's figure; under the minimum number of players its plain value stays but its interval does not."""
+    side = figure(ratio, scale, lone_value=lone_value)
+    return side if ratio.clusters >= MIN_PLAYERS else replace(side, low=None, high=None)
+
+
 def _comparison(totals: Sums, taken: Sums, scale: float = 1.0, *, lone_value: bool = False) -> Comparison:
     """``taken`` are the matching decks' cluster sums; the rest is the field's totals without them."""
     difference = compare_sums(totals, taken)
-    figures = (
-        figure(difference.with_, scale, lone_value=lone_value),
-        figure(difference.without, scale, lone_value=lone_value),
-    )
-    if difference.delta is None:
-        return Comparison(*figures, None, None, None)
+    with_, rest = (_side(ratio, scale, lone_value) for ratio in (difference.with_, difference.without))
+    enough = min(difference.with_.clusters, difference.without.clusters) >= MIN_PLAYERS
+    if difference.delta is None or not enough:
+        return Comparison(with_, rest, None, None, None)
     low, high = normal_interval(difference.delta, difference.se)
-    return Comparison(*figures, scale * difference.delta, scale * low, scale * high)
+    return Comparison(with_, rest, scale * difference.delta, scale * low, scale * high)
 
 
 def _notes(never_seen: tuple[str, ...], decks: int) -> tuple[str, ...]:

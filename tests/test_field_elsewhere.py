@@ -112,7 +112,15 @@ def test_a_set_with_one_player_on_a_side_has_a_point_value_and_no_difference():
     assert (lone.decks, lone.players, lone.field_decks) == (1, 1, 2)
     assert lone.win.delta is None and lone.conversion.delta is None
     assert lone.win.with_.value is not None and lone.conversion.with_.value is None
-    assert rows[ONE].win.delta is not None and rows[ONE].win.rest.players == 2
+    assert rows[ONE].win.delta is None
+    assert rows[ONE].win.reason == "needs at least 5 players with a known result on each side"
+
+
+def test_a_set_with_five_players_on_each_side_has_the_difference_and_its_interval():
+    seats = [seat(f"m{i}", ONE, "Card X") for i in range(5)] + [seat(f"r{i}", ONE) for i in range(5)]
+    snap = hand_built(event("t", [*seats, seat("h", HOME, "Card X")]))
+    row = package_elsewhere(snap, ["Card X"], [], None, None, {HOME}).rows[0]
+    assert row.win.reason is None and row.win.delta is not None and row.win.low is not None
 
 
 def test_the_home_set_is_left_out_even_when_it_holds_the_package():

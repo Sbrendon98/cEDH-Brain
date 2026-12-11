@@ -181,3 +181,39 @@ def test_both_commanders_of_a_pair_field_are_refused(pair_field):
     for name in (THRASIOS, TYMNA):
         with pytest.raises(ValueError, match="commander"):
             analyse_package(pair_field, include=[name])
+
+
+def _players(matching: int, rest: int):
+    """One deck per player: ``matching`` decks hold A, ``rest`` do not; wins and cuts vary (variance is not zero)."""
+    held = [entry(i, {"A"}, 2 + i % 3, 5, cut=i % 2 == 0, player=f"w{i}") for i in range(matching)]
+    not_held = [entry(matching + j, set(), j % 2, 5, cut=j % 3 == 0, player=f"r{j}") for j in range(rest)]
+    return field_of(held + not_held)
+
+
+@pytest.mark.parametrize(("matching", "rest"), [(4, 5), (5, 4), (4, 4), (1, 9)])
+def test_a_side_with_under_five_players_has_no_difference_and_no_interval_and_says_why(matching, rest):
+    result = analyse_package(_players(matching, rest), include=["A"])
+    for comparison in (result.win, result.conversion):
+        assert comparison.delta is None and comparison.low is None and comparison.high is None
+        assert comparison.reason == "needs at least 5 players with a known result on each side"
+        assert (comparison.with_.low is None) == (matching < 5) and (comparison.rest.low is None) == (rest < 5)
+    assert result.win.with_.value is not None and result.win.rest.value is not None
+
+
+@pytest.mark.parametrize(("matching", "rest"), [(5, 5), (5, 9), (9, 5)])
+def test_both_sides_with_five_players_have_the_difference_and_its_interval(matching, rest):
+    result = analyse_package(_players(matching, rest), include=["A"])
+    assert result.win.reason is None and result.conversion.reason is None
+    assert result.win.low < result.win.high and result.win.with_.low is not None and result.win.rest.low is not None
+    assert result.win.delta == pytest.approx(result.win.with_.value - result.win.rest.value)
+
+
+def test_only_players_with_a_known_result_count_toward_the_five_on_each_side():
+    matching = [entry(i, {"A"}, 2 + i % 3, 5, cut=True, player=f"w{i}") for i in range(4)]
+    unknown = entry(4, {"A"}, 0, 0, record=False, player="w4")
+    rest = [entry(10 + j, set(), j % 2, 5, cut=True, player=f"r{j}") for j in range(5)]
+    assert analyse_package(field_of(matching + [unknown] + rest), include=["A"]).win.delta is None
+    known = entry(4, {"A"}, 3, 5, cut=True, player="w4")
+    assert analyse_package(field_of(matching + [known] + rest), include=["A"]).win.delta is not None
+    short = [entry(10 + j, set(), j % 2, 5, cut=True, player=f"r{j}") for j in range(4)]
+    assert analyse_package(field_of(matching + [known] + short), include=["A"]).win.delta is None

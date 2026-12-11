@@ -89,7 +89,8 @@ def test_matching_the_rest_and_the_field_average_are_printed_with_which_reading_
     assert any(line.startswith("win rate, rest of the field: 27.2% (") for line in lines)
     assert any("conversion score, rest of the field: 246.2 (" in line and "1 cut of 0.4 expected from 2 players" in line for line in lines)
     assert any(line.startswith("win rate, field average (includes the matching decks): ") for line in lines)
-    assert any(line.startswith("win rate difference, matching minus rest: -13.58 points (") for line in lines)
+    assert any(line.startswith("win rate difference, matching minus rest: n/a (needs at least 5 players") for line in lines)
+    assert any(line.startswith("win rate, rest of the field: 27.2% (no interval, needs at least 5 players") for line in lines)
     assert f"reading: {READING}" in lines
 
 
@@ -104,7 +105,8 @@ def test_a_package_no_deck_holds_prints_n_a_with_the_reason_and_the_never_seen_n
     comparison = section(report, "Matching versus the rest")
     assert "win rate, matching decks: n/a (no decks on this side)" in comparison
     assert any(
-        line.startswith("win rate difference, matching minus rest: n/a (needs at least two players") for line in comparison
+        line.startswith("win rate difference, matching minus rest: n/a (needs at least 5 players with a known result")
+        for line in comparison
     )
     data = report.to_dict()
     assert data["matching_versus_rest"]["win_rate"]["matching"]["value"] is None
@@ -126,10 +128,39 @@ def test_one_player_on_a_side_has_a_value_but_no_interval():
     report = report_of(snapshot, include=[OTAWARA])
     lines = section(report, "Matching versus the rest")
     assert any(
-        line.startswith("win rate, matching decks: 50.0% (no interval, fewer than two players; 2 wins of 4 games from 1 player")
+        line.startswith("win rate, matching decks: 50.0% (no interval, needs at least 5 players with a known result")
+        and "2 wins of 4 games from 1 player" in line
         for line in lines
     )
     assert report.to_dict()["matching_versus_rest"]["win_rate"]["matching"]["low"] is None
+
+
+def _sides(count_matching: int, count_rest: int):
+    matching = [deck(f"m{i}", [OTAWARA], wins=2 + i % 3) for i in range(count_matching)]
+    rest = [deck(f"r{i}", [SOL_RING], wins=i % 2) for i in range(count_rest)]
+    return snapshot_of(*matching, *rest)
+
+
+def test_a_side_under_five_players_prints_plain_values_and_n_a_for_the_difference_and_the_interval():
+    report = report_of(_sides(4, 5), include=[OTAWARA])
+    lines = section(report, "Matching versus the rest")
+    matching = next(line for line in lines if line.startswith("win rate, matching decks: "))
+    assert "(no interval, needs at least 5 players with a known result on each side;" in matching
+    assert "95%" not in matching
+    difference = "win rate difference, matching minus rest: "
+    assert f"{difference}n/a (needs at least 5 players with a known result on each side)" in lines
+    data = report.to_dict()["matching_versus_rest"]["win_rate"]["difference"]
+    assert data["value"] is None and data["low"] is None and data["high"] is None
+    assert data["reason"] == "needs at least 5 players with a known result on each side"
+
+
+def test_a_side_of_five_players_each_prints_the_difference_with_its_interval():
+    report = report_of(_sides(5, 5), include=[OTAWARA])
+    lines = section(report, "Matching versus the rest")
+    assert any(
+        line.startswith("win rate difference, matching minus rest: ") and "95% interval" in line for line in lines
+    )
+    assert report.to_dict()["matching_versus_rest"]["win_rate"]["difference"]["reason"] is None
 
 
 def test_the_trend_prints_the_newest_date_the_undated_count_and_each_slice(pairs):

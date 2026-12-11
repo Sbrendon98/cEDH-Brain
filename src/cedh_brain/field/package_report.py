@@ -14,7 +14,7 @@ from cedh_brain.commanders import commander_label, commander_names
 from cedh_brain.field.elsewhere import NO_POOLED_AVERAGE, Elsewhere, ElsewhereRow, package_elsewhere
 from cedh_brain.field.field import DEFAULT_WINDOW_DAYS, build_field
 from cedh_brain.field.insights import percent
-from cedh_brain.field.package import Comparison, PackageResult, analyse_package
+from cedh_brain.field.package import NEEDS_PLAYERS, Comparison, PackageResult, analyse_package
 from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_line
 from cedh_brain.field.ratings import points
 from cedh_brain.field.results import BEST_RESULTS_LIMIT, BestResult, best_results
@@ -62,21 +62,25 @@ SCORE = _Kind(
 )
 
 
-def _figure_text(figure: Figure, kind: _Kind, empty_side: str = "no decks on this side") -> str:
+SIDE_NO_INTERVAL = f"no interval, {NEEDS_PLAYERS}"
+
+
+def _figure_text(
+    figure: Figure,
+    kind: _Kind,
+    empty_side: str = "no decks on this side",
+    no_interval: str = "no interval, fewer than two players",
+) -> str:
     if figure.value is None:
         reason = empty_side if figure.players == 0 else kind.none_reason
         return f"n/a ({reason})"
-    spread = (
-        "no interval, fewer than two players"
-        if figure.low is None
-        else f"95% interval {kind.show(figure.low)} to {kind.show(figure.high)}"
-    )
+    spread = no_interval if figure.low is None else f"95% interval {kind.show(figure.low)} to {kind.show(figure.high)}"
     return f"{kind.show(figure.value)} ({spread}; {kind.sample(figure)}; estimate)"
 
 
 def _difference_text(comparison: Comparison, kind: _Kind) -> str:
     if comparison.delta is None:
-        return "n/a (needs at least two players with a known result on each side)"
+        return f"n/a ({comparison.reason})"
     spread = f"95% interval {kind.show_difference(comparison.low)} to {kind.show_difference(comparison.high)}"
     return f"{kind.show_difference(comparison.delta)} {kind.unit} ({spread}; estimate)"
 
@@ -212,8 +216,8 @@ class PackageReport:
             ("conversion score", SCORE, result.conversion, result.field_conversion),
         ):
             lines += [
-                f"{label}, matching decks: {_figure_text(comparison.with_, kind)}",
-                f"{label}, rest of the field: {_figure_text(comparison.rest, kind)}",
+                f"{label}, matching decks: {_figure_text(comparison.with_, kind, no_interval=SIDE_NO_INTERVAL)}",
+                f"{label}, rest of the field: {_figure_text(comparison.rest, kind, no_interval=SIDE_NO_INTERVAL)}",
                 f"{label}, field average (includes the matching decks): {_figure_text(average, kind, 'no decks in the field')}",
                 f"{label} difference, matching minus rest: {_difference_text(comparison, kind)}",
             ]
@@ -296,6 +300,7 @@ def _comparison_dict(comparison: Comparison) -> dict:
             "value": round_value(comparison.delta),
             "low": round_value(comparison.low),
             "high": round_value(comparison.high),
+            "reason": comparison.reason,
             "basis": "estimate",
         },
     }
