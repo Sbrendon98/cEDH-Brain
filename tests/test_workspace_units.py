@@ -4,6 +4,8 @@ Each test here pins one behaviour a mutation run survived; together they hold th
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from cedh_brain.deck import CardEntry, Deck
@@ -122,3 +124,140 @@ def test_the_default_note_names_the_move_and_its_board():
     assert describe_edit({"kind": "move_to_board", "name": "Sol Ring", "board": "Consider"}) == (
         "moved Sol Ring to Consider"
     )
+
+
+# --- analyses: provenance, pod and card-name boundaries -----------------------------------------
+
+
+def snapshot(tmp_path):
+    from cedh_brain.snapshot import Snapshot
+    from tests.workspace_support import combined_snapshot
+    return Snapshot(combined_snapshot(tmp_path / "snapshot.jsonl.gz"))
+
+
+def test_the_provenance_window_names_its_start_and_end(tmp_path):
+    from cedh_brain.field.field import windowed
+    from cedh_brain.field.presentation import day_text
+    from cedh_brain.workspace.analyses import provenance
+    from cedh_brain.workspace.refs import Filters
+    source = snapshot(tmp_path)
+    window = windowed(source, 30, None).span()
+    data = provenance(source, Filters(30), {}, credits=(), field_decks={})
+    assert data["window"]["start"] == day_text(window[0])
+    assert data["window"]["end"] == day_text(window[1])
+    assert data["window"]["start"] != data["window"]["end"]
+
+
+def test_a_field_at_the_small_sample_threshold_is_not_small_but_one_below_is(tmp_path):
+    from cedh_brain.workspace.analyses import SMALL_SAMPLE, provenance
+    from cedh_brain.workspace.refs import Filters
+    source = snapshot(tmp_path)
+    at = provenance(source, Filters(30), {}, credits=(), field_decks={"Kinnan, Bonder Prodigy": SMALL_SAMPLE})
+    below = provenance(source, Filters(30), {}, credits=(), field_decks={"Kinnan, Bonder Prodigy": SMALL_SAMPLE - 1})
+    assert at["small_sample"] is False
+    assert below["small_sample"] is True
+
+
+def test_a_pod_is_one_to_four_labels_and_none_at_all_is_refused():
+    from cedh_brain.workspace.analyses import MAX_COMMANDERS, pod_labels
+    assert pod_labels({"commanders": " Kinnan, Bonder Prodigy "}) == ("Kinnan, Bonder Prodigy",)
+    four = pod_labels({"commanders": "|".join(f"C{i}" for i in range(MAX_COMMANDERS))})
+    assert len(four) == MAX_COMMANDERS
+    with pytest.raises(ApiError, match="commanders is required"):
+        pod_labels({"commanders": ""})
+    with pytest.raises(ApiError, match="commanders is required"):
+        pod_labels({})
+    with pytest.raises(ApiError, match="at most"):
+        pod_labels({"commanders": "|".join(f"C{i}" for i in range(MAX_COMMANDERS + 1))})
+
+
+def test_a_card_name_is_stripped_and_a_blank_one_is_refused():
+    from cedh_brain.workspace.analyses import card_name
+    assert card_name({"name": "  Sol Ring  "}) == "Sol Ring"
+    with pytest.raises(ApiError, match="name is required"):
+        card_name({"name": "   "})
+    with pytest.raises(ApiError, match="name is required"):
+        card_name({})
+
+
+# --- the result cache and the snapshot reload ----------------------------------------------------
+
+
+def test_the_result_cache_keeps_exactly_the_limit_and_evicts_the_oldest():
+    from cedh_brain.workspace.service import ResultCache
+
+    def boom():
+        raise AssertionError("this result should still be cached")
+
+    cache = ResultCache(limit=2)
+    assert cache.get_or_compute("a", lambda: 1) == 1
+    assert cache.get_or_compute("b", lambda: 2) == 2
+    assert cache.get_or_compute("a", boom) == 1 and cache.get_or_compute("b", boom) == 2
+    assert cache.get_or_compute("c", lambda: 3) == 3
+    assert cache.get_or_compute("b", boom) == 2
+    assert cache.get_or_compute("a", lambda: "recomputed") == "recomputed"
+
+
+def test_the_workspace_reloads_a_changed_snapshot_and_keeps_an_unchanged_one(tmp_path, monkeypatch):
+    import os
+    from cedh_brain.workspace import service as service_module
+    from tests.workspace_support import combined_snapshot
+    path = combined_snapshot(tmp_path / "snapshot.jsonl.gz")
+    made = []
+    real = service_module.Snapshot
+
+    class Counting(real):
+        def __init__(self, snapshot_path):
+            made.append(Path(snapshot_path).name)
+            super().__init__(snapshot_path)
+
+    monkeypatch.setattr(service_module, "Snapshot", Counting)
+    workspace = service_module.Workspace(path, tmp_path / "data")
+    workspace.snapshot()
+    assert made == ["snapshot.jsonl.gz"]
+    stat = path.stat()
+    os.utime(path, (stat.st_atime, stat.st_mtime))  # the same mtime: no reload
+    workspace.snapshot()
+    assert made == ["snapshot.jsonl.gz"]
+    os.utime(path, (stat.st_atime, stat.st_mtime + 100))  # a changed file: reload
+    workspace.snapshot()
+    assert made == ["snapshot.jsonl.gz", "snapshot.jsonl.gz"]
+
+
+def test_play_rates_come_from_the_commanders_field_and_an_empty_deck_has_none(tmp_path):
+    from cedh_brain.importers.load import load_deck
+    from cedh_brain.workspace.refs import Filters
+    from cedh_brain.workspace.service import _play_rates
+    from tests.workspace_support import KINNAN_TEXT
+    source = snapshot(tmp_path)
+    rates = _play_rates(source, load_deck(KINNAN_TEXT), Filters(180))
+    assert rates and any(rate is not None for rate in rates.values())
+    assert _play_rates(source, load_deck("1 Sol Ring\n"), Filters(180)) == {}
+
+
+# --- the analyses' own no-refresh default ---------------------------------------------------------
+
+
+def test_deck_combos_do_not_refresh_the_combo_cache(tmp_path):
+    import json as json_module
+    from cedh_brain.combos import find_combos
+    from cedh_brain.importers.load import load_deck
+    from cedh_brain.workspace import analyses
+    from cedh_brain.workspace.refs import Filters
+    from tests.workspace_support import KINNAN_TEXT
+
+    combos = (Path(__file__).parent / "fixtures" / "spellbook" / "find-my-combos-kinnan.json").read_bytes()
+
+    def spellbook(*args, **kwargs):
+        return combos
+
+    def no_fetch(*args, **kwargs):
+        raise AssertionError("no network expected: the cache is warm")
+
+    deck = load_deck(KINNAN_TEXT)
+    find_combos(deck, tmp_path / "combos", spellbook, refresh=True)
+    payload = analyses.deck_combos_payload(
+        deck, {"kind": "saved", "deck_id": "d", "version": 1}, snapshot(tmp_path), tmp_path / "combos", no_fetch,
+        Filters(180),
+    )
+    assert json_module.dumps(payload)

@@ -859,3 +859,34 @@ def test_refreshing_a_card_that_was_never_cached_just_fetches_it(cache_dir):
     assert len(fetch.calls) == 1
     assert store.get("Sol Ring").name == "Sol Ring"
     assert len(fetch.calls) == 1
+
+
+def test_a_single_faced_card_keeps_its_oracle_text(cache_dir):
+    fetch = SavedResponses([("cards/named", {**scryfall_card(), "oracle_text": "{T}: Add two colorless."})])
+    card = CardStore(cache_dir, fetch).get("Sol Ring")
+    assert card.oracle_text == "{T}: Add two colorless."
+
+
+def test_known_names_reads_an_existing_cache_and_an_absent_one_is_empty(cache_dir):
+    store = CardStore(cache_dir, SavedResponses([("Sol", scryfall_card()), ("Fire", scryfall_card("Fire // Ice"))]))
+    store.get("Sol Ring")
+    store.get("Fire // Ice")
+    assert CardStore(cache_dir, SavedResponses([])).known_names() == ["Fire", "Sol Ring"]
+    assert CardStore(cache_dir.parent / "missing", SavedResponses([])).known_names() == []
+
+
+def test_known_names_skips_damaged_and_not_found_records(cache_dir):
+    store = CardStore(cache_dir, SavedResponses([("cards/named", scryfall_card()), ("cards/named", 404)]))
+    store.get("Sol Ring")
+    store.get("Vanisher")
+    (cache_dir / "broken.json").write_text("{not json")
+    names = CardStore(cache_dir, SavedResponses([])).known_names()
+    assert names == ["Sol Ring"]
+
+
+def test_a_card_is_saved_into_a_cache_folder_that_already_exists(cache_dir):
+    cache_dir.mkdir()
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    card = CardStore(cache_dir, fetch).get("Sol Ring")
+    assert card.name == "Sol Ring"
+    assert len(list(cache_dir.glob("*.json"))) == 1

@@ -192,3 +192,44 @@ def test_a_browser_that_hangs_up_mid_request_leaves_no_traceback(running, monkey
     time.sleep(0.8)
     assert capsys.readouterr().err == ""
     assert raw(running, "GET", "/api/config")[0] == 200
+
+
+def test_a_zero_length_body_is_bad_json_not_a_negative_length(running):
+    status, _, data = post(running, "/api/edit-preview", payload=b"")
+    assert status == 400 and "not valid JSON" in data["detail"]
+
+
+def test_a_body_of_exactly_the_limit_is_accepted(running):
+    padding = "a" * (MAX_BODY_BYTES - len('{"a":""}'))
+    status, _, data = post(running, "/api/edit-preview", payload=f'{{"a":"{padding}"}}'.encode())
+    assert status != 413, data
+
+
+def test_a_hung_up_connection_is_silent_and_other_errors_are_reported(monkeypatch):
+    from http.server import ThreadingHTTPServer
+
+    from cedh_brain.server import LocalServer
+
+    reported = []
+    monkeypatch.setattr(ThreadingHTTPServer, "handle_error", lambda self, request, address: reported.append(request))
+    try:
+        raise ConnectionError()
+    except ConnectionError:
+        LocalServer.handle_error(LocalServer.__new__(LocalServer), None, None)  # the browser went away: nobody to tell
+    assert reported == []
+    try:
+        raise ValueError()
+    except ValueError:
+        LocalServer.handle_error(LocalServer.__new__(LocalServer), None, None)
+    assert reported == [None]
+
+
+def test_the_server_defaults_to_an_ephemeral_port(tmp_path):
+    from cedh_brain.server import create_server
+    from tests.workspace_support import combined_snapshot
+
+    server = create_server(combined_snapshot(tmp_path / "snapshot.jsonl.gz"))
+    try:
+        assert server.server_address[1] != 1
+    finally:
+        server.server_close()
