@@ -222,24 +222,6 @@ def find_combos(
     return report
 
 
-NO_COMMANDER = (
-    "no commander was found in the deck list (put it under a Commander heading or on its own line), "
-    "so Commander Spellbook was not asked"
-)
-
-
-def load_combos(
-    deck: Deck, cache_dir: Path, fetch: Fetcher = default_fetch, refresh: bool = False
-) -> tuple[ComboReport | None, str | None]:
-    """The deck's combos, or None with the reason: no commander to ask for, or Commander Spellbook failed."""
-    if not deck.commanders:
-        return None, NO_COMMANDER
-    try:
-        return find_combos(deck, cache_dir, fetch, refresh), None
-    except (ImportFailed, UnexpectedComboResponse) as error:
-        return None, str(error)
-
-
 def compare_combos(first: ComboReport, second: ComboReport) -> ComboComparison:
     """Combo ids held by both decks, and by only one of them; every combo by id."""
     first_ids = [combo.id for combo in first.included]

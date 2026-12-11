@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-import cedh_brain.combos as combos_module
 from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
@@ -504,7 +503,7 @@ def test_an_internal_value_error_in_the_combo_step_is_not_reported_as_unavailabl
     def broken(*args, **kwargs):
         raise ValueError("a bug")
 
-    monkeypatch.setattr(combos_module, "find_combos", broken)
+    monkeypatch.setattr(report_module, "find_combos", broken)
     with pytest.raises(ValueError, match="a bug"):
         report_for(tmp_path)
 
@@ -513,7 +512,7 @@ def test_an_unexpected_combo_response_is_reported_as_unavailable_combos(tmp_path
     def refused(*args, **kwargs):
         raise UnexpectedComboResponse("unexpected Commander Spellbook response")
 
-    monkeypatch.setattr(combos_module, "find_combos", refused)
+    monkeypatch.setattr(report_module, "find_combos", refused)
     assert lines_of(report_for(tmp_path), "Combos") == ["Combos unavailable: unexpected Commander Spellbook response"]
 
 

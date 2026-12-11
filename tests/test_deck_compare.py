@@ -189,16 +189,20 @@ def test_a_combo_failure_does_not_stop_the_comparison(tmp_path):
     assert [diff.name for diff in comparison.only_first] == ["Basalt Monolith", "Counterspell"]
 
 
-def test_same_commander_ratings_rate_only_the_unshared_cards(tmp_path):
+def test_same_commander_ratings_rate_only_the_unshared_cards_best_first(tmp_path):
     snapshot = Snapshot(KINNAN_SAMPLE)
-    first = KINNAN_TEXT + "1 Mana Vault\n1 Sol Ring\n1 Basalt Monolith\n2 Forest\n1 Chrome Mox\n"
-    second = KINNAN_TEXT + "1 Mana Vault\n1 Sol Ring\n1 Lotus Petal\n1 Island\n"
+    shared = "1 Mana Vault\n1 Sol Ring\n"
+    first = KINNAN_TEXT + shared + "1 Basalt Monolith\n1 Talisman of Curiosity\n1 Chord of Calling\n1 Mox Opal\n2 Forest\n1 Chrome Mox\n"
+    second = KINNAN_TEXT + shared + "1 Lotus Petal\n1 Island\n"
     comparison = compare(first, second, tmp_path, snapshot=snapshot, since_days=None)
     assert comparison.same_commanders is True
     field = build_field(snapshot, commander_set("Kinnan, Bonder Prodigy"), since_days=None)
-    assert [stat.name for stat in comparison.first_ratings] == [
-        stat.name for stat in rate_deck(field, ["Basalt Monolith", "Chrome Mox"])
-    ]
+    unshared = ["Basalt Monolith", "Talisman of Curiosity", "Chord of Calling", "Mox Opal", "Chrome Mox"]
+    expected = rate_deck(field, unshared)
+    assert [stat.name for stat in comparison.first_ratings] == [stat.name for stat in expected]
+    measured = [stat.win_delta.shrunk for stat in comparison.first_ratings if stat.win_delta is not None]
+    assert len(measured) >= 4
+    assert measured == sorted(measured, reverse=True)
     assert {stat.name for stat in comparison.second_ratings} == {"Lotus Petal"}
     assert "Mana Vault" not in {stat.name for stat in comparison.first_ratings}
     assert all(stat.decks_with + stat.decks_without == len(field) for stat in comparison.first_ratings if stat.win_delta)
@@ -210,9 +214,13 @@ def test_different_commanders_rate_each_deck_in_its_own_field(tmp_path):
     comparison = compare(kraum, NO_OVERLAP_COMMANDER, tmp_path, snapshot=snapshot, since_days=None)
     assert comparison.first.field is not None and len(comparison.first.field) == 68
     assert comparison.second.field is not None and len(comparison.second.field) == 22
-    assert {stat.name for stat in comparison.first_ratings} == {"Mana Vault"}
+    [mana_vault] = comparison.first_ratings
+    assert mana_vault.name == "Mana Vault"
+    assert (mana_vault.decks_with, mana_vault.decks_without) == (68, 0)
+    assert mana_vault.win_delta is None
     assert comparison.second_ratings == ()
     text = "\n".join(comparison.lines())
+    assert "Mana Vault: n/a (" in text and "68 with / 0 without decks" in text
     assert "no ratings: field too small (22 decks, needs 30)" in text
 
 

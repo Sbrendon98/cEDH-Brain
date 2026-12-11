@@ -14,10 +14,11 @@ from pathlib import Path
 from cedh_brain.cards.resolve import ResolvedDeck, resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
-from cedh_brain.combos import Combo, ComboComparison, ComboReport, compare_combos, load_combos
+from cedh_brain.combos import Combo, ComboComparison, ComboReport, compare_combos
 from cedh_brain.commanders import commander_label, commander_names
 from cedh_brain.deck import Deck
 from cedh_brain.deckstats.composition import OVERFLOW_FROM, Composition, composition
+from cedh_brain.deckstats.report import NO_COMMANDER, _load_combos
 from cedh_brain.deckstats.mana import COLORS, ManaAnalysis, mana_analysis
 from cedh_brain.deckstats.tags import COUNTERSPELL, DRAW, LIMITS as TAG_LIMITS, RAMP, REMOVAL, TagSummary, tag_summary
 from cedh_brain.field.field import BASIC_LANDS, CommanderField, build_field
@@ -348,7 +349,7 @@ def _field(commanders: frozenset[str], snapshot: Snapshot, since_days, min_playe
 def _side(resolved: ResolvedDeck, snapshot: Snapshot, combo_cache: Path, fetch, options: dict) -> DeckSide:
     deck = resolved.deck
     commanders = commander_names(entry.name for entry in deck.commanders)
-    combos, combos_unavailable = load_combos(deck, combo_cache, fetch, options["refresh_combos"])
+    combos, combos_unavailable = _load_combos(deck, combo_cache, fetch, options["refresh_combos"])
     field, field_unavailable = _field(commanders, snapshot, options["since_days"], options["min_players"])
     return DeckSide(
         resolved=resolved,
