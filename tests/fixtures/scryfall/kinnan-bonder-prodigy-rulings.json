@@ -1,0 +1,36 @@
+{
+  "object": "list",
+  "has_more": false,
+  "total_cards": 4,
+  "_note": "Comments copied verbatim from the owner's saved Kinnan card database (kinnan_card_db.md); that copy keeps no Scryfall dates or sources, so published_at and source are null.",
+  "data": [
+    {
+      "object": "ruling",
+      "oracle_id": "8d11aa49-d4cd-48b1-aa0f-8548fa733416",
+      "source": null,
+      "published_at": null,
+      "comment": "You’re “tapping a permanent for mana” only if you’re activating a mana ability of that permanent that includes the {T} symbol in its cost. A mana ability produces mana as part of its effect."
+    },
+    {
+      "object": "ruling",
+      "oracle_id": "8d11aa49-d4cd-48b1-aa0f-8548fa733416",
+      "source": null,
+      "published_at": null,
+      "comment": "The types of mana are white, blue, black, red, green, and colorless."
+    },
+    {
+      "object": "ruling",
+      "oracle_id": "8d11aa49-d4cd-48b1-aa0f-8548fa733416",
+      "source": null,
+      "published_at": null,
+      "comment": "The additional mana is produced by Kinnan, not by the nonland permanent that you tapped for mana."
+    },
+    {
+      "object": "ruling",
+      "oracle_id": "8d11aa49-d4cd-48b1-aa0f-8548fa733416",
+      "source": null,
+      "published_at": null,
+      "comment": "Kinnan doesn’t care about any restrictions or riders the nonland permanent put on the mana it produced. The additional mana Kinnan produces won’t have any restrictions or riders."
+    }
+  ]
+}
