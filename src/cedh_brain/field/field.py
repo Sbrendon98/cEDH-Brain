@@ -42,6 +42,7 @@ class FieldEntry:
     top_cut: int = 0  # the tournament's top cut size; 0 means it has no cut (an unknown cut keeps its real size)
     tournament_name: str = ""
     player_name: str = ""
+    basics: int | None = None  # basic-land cards in the main deck, by quantity; None when the standing has no list
 
 
 @dataclass(frozen=True)
@@ -73,6 +74,13 @@ def _cut(tournament: Tournament, standing: Standing) -> bool | None:
     return standing.player_id in tournament.cut_player_ids
 
 
+def _basics(standing: Standing) -> int | None:
+    """The quantities of the basic-land names (snow-covered and Wastes included); None without a list."""
+    if standing.cards is None:
+        return None
+    return sum(count for name, _, count in standing.cards if front_face(name) in BASIC_LANDS)
+
+
 def entry_of_standing(tournament: Tournament, standing: Standing, commanders: frozenset[str]) -> FieldEntry:
     return FieldEntry(
         tid=tournament.tid,
@@ -87,6 +95,7 @@ def entry_of_standing(tournament: Tournament, standing: Standing, commanders: fr
         top_cut=tournament.top_cut or 0,
         tournament_name=tournament.name,
         player_name=standing.player,
+        basics=_basics(standing),
     )
 
 

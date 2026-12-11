@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, cluster_key, normalise_cards
+from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, cluster_key, entry_of_standing, normalise_cards
 from cedh_brain.snapshot import DECK_SIZE, Snapshot, Standing, Tournament, front_face
 
 KINNAN = "Kinnan, Bonder Prodigy"
@@ -146,6 +146,21 @@ def test_cards_are_front_faces_without_basics_or_the_commander():
     snap = snapshot(tournament("t1", [standing("a", cards=deck("Sol Ring", fill="Island"))]))
     (entry,) = build_field(snap, {KINNAN}).entries
     assert entry.cards == frozenset({"Sol Ring"})
+
+
+def test_basics_count_every_basic_land_by_quantity_and_are_unknown_without_a_list():
+    cards = (
+        ("Sol Ring", None, 1),
+        ("Forest", None, 40),
+        ("Snow-Covered Island", None, 20),
+        ("Wastes", None, 5),
+        ("Great Forest Druid", None, 1),
+        ("Reliquary Tower", None, 32),
+    )
+    (entry,) = build_field(snapshot(tournament("t1", [standing("a", cards=cards)])), {KINNAN}).entries
+    assert entry.basics == 65
+    unlisted = entry_of_standing(tournament("t2", []), standing("b", cards=None), frozenset({KINNAN}))
+    assert unlisted.basics is None
 
 
 def test_since_days_keeps_only_the_window_before_the_newest_tournament():
