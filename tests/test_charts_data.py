@@ -221,3 +221,8 @@ def test_the_type_bars_leave_out_the_mana_value_rows_and_the_average():
     }
     assert composition_type_bars(composition)["x"] == ["Creature", "Lands"]
     assert composition_curve(composition)["x"] == ["Mana value 1", "Mana value 7+"]
+
+
+def test_a_bar_row_keeps_its_reason_in_the_table_note():
+    chart = bar_chart([{"label": "A", "value": 0.5, "reason": "why"}], title="T")
+    assert chart["table"][1][-1] == "why"
