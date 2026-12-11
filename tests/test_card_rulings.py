@@ -89,3 +89,18 @@ def test_a_saved_rulings_file_that_is_not_an_object_is_refetched(tmp_path):
     fetch = kinnan_responses()
     assert len(CardStore(tmp_path / "cards", fetch).rulings("Kinnan, Bonder Prodigy").rulings) == 4
     assert [url for url, _ in fetch.calls if url == RULINGS_URL]
+
+
+def test_a_saved_rulings_record_without_a_list_is_refetched(tmp_path):
+    store = CardStore(tmp_path / "cards", kinnan_responses())
+    store.rulings("Kinnan, Bonder Prodigy")
+    _cache_path(tmp_path / "cards" / "rulings", "Kinnan, Bonder Prodigy").write_text('{"name": "K", "rulings": "gone"}')
+    fetch = kinnan_responses()
+    assert len(CardStore(tmp_path / "cards", fetch).rulings("Kinnan, Bonder Prodigy").rulings) == 4
+    assert [url for url, _ in fetch.calls if url == RULINGS_URL]
+
+
+def test_a_rulings_answer_whose_list_is_not_a_list_says_so(tmp_path):
+    broken = dict(RULINGS, data=5)
+    with pytest.raises(CardDataError, match="a rulings record needs a rulings list"):
+        CardStore(tmp_path / "cards", kinnan_responses(broken)).rulings("Kinnan, Bonder Prodigy")
