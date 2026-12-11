@@ -56,7 +56,7 @@ def test_the_filter_is_printed_in_words(pairs):
     lines = section(report, "Filter")
     assert "commander: Thrasios, Triton Hero / Tymna the Weaver" in lines
     assert "tournaments: at least 25 players (exact)" in lines
-    assert any(line.startswith("window: ") and line.endswith("(all time, exact)") for line in lines)
+    assert "window: 2026-11-28 to 2026-12-06 (all time, exact)" in lines
     assert f"includes: {OTAWARA} (the deck must hold all of them)" in lines
     assert f"excludes: {FORCE} (the deck must hold none of them)" in lines
     assert f"any: {SOL_RING} (shown, never filters)" in lines

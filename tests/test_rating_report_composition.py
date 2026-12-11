@@ -1,9 +1,13 @@
 """The rating report's "Composition against the field" section: the middle halves, the deck's position, and the reasons."""
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
 from cedh_brain.field.composition import FieldComposition, Spread
 from cedh_brain.field.rating_report import composition_lines, rating_report
-from cedh_brain.snapshot import Snapshot
+from cedh_brain.snapshot import Snapshot, Standing, Tournament
 from tests.helpers import card
 from tests.test_deck_report import small_store
 from tests.test_rating_report import RATED_TEXT, SAMPLE, combo_fetch
@@ -98,3 +102,26 @@ def test_no_comparison_prints_the_reason_and_no_rows():
     result = FieldComposition(0, 0, 0, (), (), (), "the field has no decks")
     lines = composition_lines(result, 0)
     assert lines[-1] == "no comparison: the field has no decks"
+
+
+def kinnan_field(decks):
+    """A field of ``decks`` complete single-commander Kinnan decks, each holding Sol Ring and filler of its own."""
+    standings = tuple(
+        Standing(
+            f"p{i}",
+            f"p{i}",
+            2,
+            1,
+            1,
+            ("Kinnan, Bonder Prodigy",),
+            (("Sol Ring", "", 1),) + tuple((f"Filler {i} {n}", "", 1) for n in range(98)),
+        )
+        for i in range(decks)
+    )
+    return Snapshot(Path("unused.jsonl.gz"), [Tournament("t1", "Cup", 1_800_000_000, 0, standings, frozenset())])
+
+
+@pytest.mark.parametrize(("decks", "expected"), [(29, False), (30, True)])
+def test_the_composition_needs_the_thirty_decks_a_rating_needs(tmp_path, decks, expected):
+    report = rating_report(RATED_TEXT, kinnan_field(decks), EverythingStore(), tmp_path / "combos", combo_fetch, since_days=None)
+    assert (report.against_field is not None) is expected
