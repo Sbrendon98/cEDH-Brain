@@ -79,13 +79,11 @@ def test_the_page_credits_topdeck_and_labels_its_numbers(tmp_path):
         base = f"http://127.0.0.1:{server.server_address[1]}"
         response = urllib.request.urlopen(base)
         assert response.headers["Content-Type"].startswith("text/html")
-        page = response.read().decode()
-        assert "Data provided by TopDeck.gg" in page
-        assert "exact" in page and "estimate" in page
-        assert "sample" in page
-        assert "not enough data" in page
-        assert "unknown" in page
-        assert "could not load data" in page
+        front = response.read().decode()
+        assert "Data provided by TopDeck.gg" in front
+        scripts = "".join(urllib.request.urlopen(base + "/static/" + name).read().decode() for name in ("ui.js", "deck.js"))
+        for word in ("exact", "estimate", "sample", "not enough data", "unknown", "could not load data"):
+            assert word in scripts, word
     finally:
         server.shutdown()
         server.server_close()

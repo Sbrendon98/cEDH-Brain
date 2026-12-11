@@ -360,62 +360,46 @@ Play rates agree within 0.2 points. Win-rate deltas near 0 for the 97% combos ag
 The owner's Archidekt Kinnan deck, `deck_ratings.py`: 38 s with one added cached Spellbook request (23 combos in the deck, 3 one card away). Deck-versus-deck was exercised by tests with fakes only; no live Spellbook run was made for it.
 Gates: crapper worst CC 9, dryer none, every mutant killed on each new or changed file by its implementer.
 
-## Plan 6b lab results (in progress, status 2026-12-11)
+## Plan 7 live run (2026-12-11)
 
-Run once with scripts/lab_calibrate.py --profile (300 fields per scenario, seeds 1-300, 400 decks per field,
-CEDH_BRAIN_DATA=.../data), in 8m9s. Every table below is reproducible from the script; the few-player and power
-tables are re-run after the pending calibrate additions (skill-spread-0 variant, population-size power) and their
-numbers refreshed here. Findings are decisions for the owner, not changes made here.
+`scripts/serve.py` on the real snapshot (`data/topdeck/snapshot.jsonl.gz`, 13,801 tournaments, 2025-12-10 to
+2026-12-10) at `http://127.0.0.1:8791`, driven with Playwright/Chromium. Screenshots: `docs/recon/plan7-1*.png`
+through `plan7-12*.png`. The browser made no request to any other host; the page console and `pageerror` stayed
+empty for the whole run.
 
-### Simulator defaults against the real Kinnan 180-day field (profile table)
-decks 3,458 / 3,458; players 1,546 / 1,543; decks of the top player 31 / 32; single-deck players 867 / 812;
-games per deck 10th/median/90th 3 / 5 / 6 (real) and 3 / 5 / 6 (simulated). The defaults are in range.
+Flow and timings (measured in the driving scripts):
 
-### Interval coverage (matching versus the rest, 900 card runs per scenario)
-- no clustering (400 players): 95.7% [94.1, 96.8], mean width 8.0 points
-- strong clustering (100 players, skill spread 0.08): 99.0% [98.1, 99.5], width 11.3
-- 30 players: 99.4%, width 13.7; 10 players: 99.0%, width 17.2
-- 5 players: 98.2% [97.0, 98.9], width 18.0 (111 of 900 card runs not scored: a side under 5 players prints no interval)
-- 20 players, no skill spread: 91.1% [89.1, 92.8], width 7.6
-No scenario is below 90%, so none meets the finding rule. Noted, not a finding: the no-skill 20-player scenario sits
-below the nominal 95% while every clustered-with-skill scenario covers above 95%; the clustered variance appears
-conservative when player skill correlates a player's decks and slightly optimistic at ~20 clusters without skill.
+| Step | Time | Notes |
+|---|---|---|
+| Paste the Archidekt link, show statistics (warm card/combo caches) | 1.0 s | first import of the session, cold, took about 25 s of which the Archidekt fetch and Scryfall look-ups for the deck's cards |
+| Open a card's detail panel | 0.07 s | Sol Ring: play rate 98.5% (counted, 3407 of 3458 decks), win rates 21.9% with / 25.1% without, each with its sample size and interval |
+| Save the preview as the owner's deck | 0.28 s | saved as `artifact-kinnan-3`, version 1 |
+| Load a pasted Thrasios / Tymna pair list as a preview | 22.75 s | field 1464 decks in the window; the pair's first Spellbook request |
+| Edit screen: add Sol Talisman, remove Arcane Signet, save version 2 | ~2 s | the draft showed "101 cards; a Commander deck has 100" as a live warning, applied and labelled not legal until saved; the saved version recorded legal |
+| Apply suggestion s0001 (Mana Confluence → Rhystic Study, made by the library as `builder`) | a few seconds | became version 3, note "applies suggestion s0001"; the suggestions screen showed "Applied as version 3" |
+| Dismiss suggestion s0002 (pure cut of Ancient Tomb, `judge`) with a note | < 1 s | deck unchanged; the row shows the dismissal note |
+| Revert to version 1 | < 1 s | became version 4 "returns to version 1"; the version list shows each version's added/removed cards and legality |
+| Package screen (Kinnan, include Sol Ring) | 0.7 s cached | **equals `package_analysis.py --json` for the same filter exactly**: 3407 of 3458 decks, share 98.5%, win rate 21.9% (3351 of 15300, 1531 players) against the rest 25.1% (57 of 227, 32 players) |
+| Threat screen (Kinnan; Kraum/Tymna; Thrasios/Tymna; Tayam) | the slowest first pass of the run (part of a 6.4-minute block with the package and compare first passes) | four tabs as designed |
+| Compare the saved Kinnan deck against a pasted pair list | 0.3 s cached | second deck read-only with "make an editable copy"; the copy became its own saved deck |
+| Window filter 180 → 365 days | 48.7 s | recomputed the deck analysis over all 13,801 tournaments; the bar and the field changed together (field 6857 decks, 30561 games, 2417 players) |
 
-### Shrinkage (root mean squared error against the truth, by decks with the card)
-- 30 to 99 decks: raw 2.47 points, shrunk 1.34 (helps)
-- 100 to 199 decks: raw 2.03, shrunk 2.19 (hurts)
-- 200 or more: raw 1.88, shrunk 1.16 (helps)
-The 100-199 bin carries the one card with a real +6 point effect: its raw error is +0.03 points, its shrunk error
--4.68 points. FINDING (owner decision): with a mostly-null card population the shrinkage pulls a real large effect
-4-5 points toward the field mean - it buys stability on the nulls with accuracy on standouts.
+Requests made: three Archidekt imports of the owner's deck (read only; the deck stays Unlisted), a handful of
+Scryfall card fetches through the polite cached path (most of the deck's cards were already cached from earlier
+plans' runs), one Commander Spellbook request for the pair deck's combos and the threat screen's pod requests
+(the Kinnan ones were cached from plan 6's run). No TopDeck requests.
 
-### False ratings (zero-effect cards rated Strong or Sub-optimal)
-2.2% (no clustering), 0.4% (strong clustering), 0.7% (30 players), 0.2% (10), 0.6% (5), 5.5% [4.8, 6.4] (20 players,
-no skill spread). All below the 10% finding line; the worst case is the 20-player no-skill scenario.
+Problems found by the live run and what was done:
 
-### False associations (zero-effect card pairs through the BH + hold-out family)
-Confirmed per test at most 0.002 in every scenario; runs with at least one confirmed pair 0.3% to 1.0%. Below 10%:
-no finding.
-
-### Power (a card of +1, +2 or +3 points rated Strong)
-- no clustering: +3 points at 240 decks 16.0%, at 120 decks 15.3%; +2 at most 8.0%; +1 at most 3.7%
-- strong clustering: +3 at 240 decks 3.0%, everything else at most 1.3%
-Nothing reaches 80% up to +3 points at any size. FINDING (owner decision): plan 4's Strong rule almost never fires
-for 1-3 point effects in a field that also holds several comparable cards.
-
-### Few-player rule (coverage of the clustered interval by the players holding a card; skill spread 0.08)
-3 players: 97.7% [95.3, 98.9]; 4: 98.7%; 5: 99.7%; 8: 100%. No side is below 90%, so on this simulation the 5-player
-minimum of plan 5 is conservative rather than justified; the skill-spread-0 variant is pending and may tell a
-different story (the 20-player no-skill scenario above is the one that dipped).
-
-### Power against the number of other cards in the field (checked separately, to be added to the script)
-+3 points at 240 decks, no clustering: found in 15.3% of runs with 11 other cards, 0.0% with 100; +6 points: 57.3%
-with 11, 12.0% with 100. With many mostly-null cards the estimated between-card spread is 0, every card is pulled to
-the average, and a lone standout cannot be rated Strong. Consistent with the shrinkage rule as written, but it means
-rating power depends on the field's card population, not only on the card's own effect.
-
-- Committed on plan-6b-lab: 039bbb4 task 1 simulator (crapper worst CC 8, dryer clean, mutator 93/93 killed); 249f8c2 task 3 charts (crapper worst CC 9, dryer clean); c74e8cd task 4 chart demo; 1f19496 task 2 calibrate module + script + tests (suite green; mutator needs a rerun: the power table gained a second scenario after its 98/98 run).
-- In progress: chart mutators (.metrics/runmut.sh; ticks has 3 survivors at ticks.py:19,41 to fix; svg and data running); then calibrate mutator rerun.
-- Planned before the final calibration run: a skill-spread-0 variant in the few-player table, and a population-size power table (with 11 other cards a +3 effect at 240 decks is found 15% of runs, with 100 other cards 0%: in a large all-null field the estimated spread is 0, so a lone effect is pulled to the average). Both change calibrate.py, so both need mutator reruns.
-- The full calibration ran once (8m9s): lowest interval coverage 0.911 (20 players, no skill spread, below nominal but above the 90% finding line); shrinkage hurts at 100-199 decks (RMSE 2.19 vs 2.03 points) because a real +6 card is pulled ~4.7 points toward the mean; rating false discovery 0.4%-5.5% by scenario; card-pair false confirmations 0.3%-1.0% of runs; power at +3 points/240 decks 16% without clustering, 3% with strong clustering. The output file was lost in a restart, so the run is repeated after the code settles and the final numbers land here.
-- Merge order agreed with the owner: tasks 1-3 to master when green and gated, then calibration and these notes as a follow-up merge.
+1. **A card panel gave a misleading "n/a" reason.** Opening the commander itself as a card said "n/a (no field
+   decks for this commander in the window)" although the field has 3458 decks — the reason text was hard-coded
+   for every missing usage row. Fixed: a card with no row in a non-empty field now says the commanders have no
+   card row of their own; the empty-field reason is kept for an empty field (commit
+   "Say when a card has no usage row…", with a pinning test).
+2. **One import of the same Archidekt deck appeared to differ.** The import at 18:18 seemed to lack Banishing
+   Knack (99 rows, no such text on the edit screen) while two later imports of the same deck contain it (99
+   cards). Unexplained; possibly an Archidekt response difference between fetches. Worth watching, not acted on.
+3. The live run created several deck ids while its driving script was being debugged; the extra saved decks
+   (`artifact-kinnan-1`, `artifact-kinnan-2`) and their suggestion folders were deleted again. What remains is
+   `artifact-kinnan-3` (four versions, three suggestions in their lifecycle states) and the "Pair sample"
+   editable copy made from the comparison screen.
