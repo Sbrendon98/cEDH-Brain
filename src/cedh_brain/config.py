@@ -12,6 +12,10 @@ def data_dir() -> Path:
     return Path(os.environ.get("CEDH_BRAIN_DATA", PROJECT_ROOT / "data"))
 
 
+def decks_dir() -> Path:
+    return data_dir() / "decks"
+
+
 def snapshot_path(root: Path | None = None) -> Path:
     return (data_dir() if root is None else root) / "topdeck" / "snapshot.jsonl.gz"
 
