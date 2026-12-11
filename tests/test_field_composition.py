@@ -160,7 +160,7 @@ def test_an_empty_field_reports_no_comparison_and_the_reason():
 
 
 def test_a_field_entry_without_a_list_counts_toward_the_field_but_is_not_compared():
-    field = field_of(field_entry("t0", [SOL_RING], 30), field_entry("t1", [SOL_RING], None))
+    field = field_of(field_entry("t0", [SOL_RING], 30), field_entry("t1", [SOL_RING, "Unlisted Card"], None))
 
     library = library_of()
     result = field_composition(field, composition(resolved_deck()), library)
