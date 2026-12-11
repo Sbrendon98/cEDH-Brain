@@ -53,7 +53,7 @@ def deck_fingerprint(deck: Deck) -> str:
         "cards": rows(deck.cards),
         "extra": {board: rows(entries) for board, entries in sorted(deck.extra_boards.items())},
     }
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
     return digest[:FINGERPRINT_LENGTH]
 
 

@@ -107,3 +107,15 @@ def test_a_narrative_from_a_saved_version_names_the_version_when_stale():
 
 def test_no_narrative_is_said_plainly():
     assert "No narrative sections yet." in render(primer_for(KINNAN))
+
+
+def test_a_section_is_written_into_a_folder_that_does_not_exist_yet(tmp_path):
+    path = tmp_path / "primers" / "kinnan" / "narrative.json"
+    write_narrative(path, section("first", "abc"))
+    assert [item.text for item in read_narrative(path)] == ["first"]
+
+
+def test_the_narrative_file_keeps_readable_characters(tmp_path):
+    path = tmp_path / "narrative.json"
+    write_narrative(path, section("Kinnan’s flip", "abc"))
+    assert "Kinnan’s flip" in path.read_text(encoding="utf-8")
