@@ -23,6 +23,8 @@ _TYPE_WORDS = frozenset(
 )
 _ZERO_SYMBOLS = frozenset({"X", "Y", "Z"})
 OVERFLOW_FROM = 7
+_LAND = "Land"
+CARD_TYPES: tuple[str, ...] = tuple(sorted(_TYPE_WORDS))
 
 
 def _symbol_value(symbol: str) -> int:
@@ -91,6 +93,11 @@ class Tally:
         key = min(value, OVERFLOW_FROM)
         self.curve[key] = self.curve.get(key, 0) + quantity
         self.total_value += value * quantity
+
+    def add_basic_lands(self, quantity: int) -> None:
+        """Basic lands are lands by type and carry no mana value, so they never enter the curve."""
+        self._add_types((_LAND,), quantity)
+        self.lands += quantity
 
     def _add_types(self, names: tuple[str, ...], quantity: int) -> None:
         for name in names:
