@@ -93,6 +93,7 @@ ROUTES: list[tuple[str, str, Handler, int]] = [
     ("GET", r"/api/decks", lambda ws, p, q, b: ws.list_decks(), 200),
     ("POST", r"/api/decks", _create, CREATED),
     ("POST", r"/api/decks/preview", lambda ws, p, q, b: ws.preview(b.get("source")), 200),
+    ("GET", r"/api/decks/entry", lambda ws, p, q, b: ws.entry(q.one("tid"), q.one("player")), 200),
     ("GET", r"/api/decks/(?P<deck>[^/]+)", lambda ws, p, q, b: ws.deck_detail(_id(p), q.whole("version")), 200),
     ("GET", r"/api/decks/(?P<deck>[^/]+)/versions", lambda ws, p, q, b: ws.versions(_id(p)), 200),
     (
@@ -131,6 +132,7 @@ ROUTES: list[tuple[str, str, Handler, int]] = [
     ),
     ("POST", r"/api/edit-preview", lambda ws, p, q, b: ws.preview_edit(b.get("deck"), b.get("operation")), 200),
     ("GET", r"/api/search", _search, 200),
+    ("GET", r"/api/analysis/summary", lambda ws, p, q, b: ws.summary(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/ratings", lambda ws, p, q, b: ws.ratings(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/stats", lambda ws, p, q, b: ws.stats(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/combos", lambda ws, p, q, b: ws.deck_combos(ref_from(q), filters_from(q)), 200),

@@ -105,13 +105,19 @@ def test_a_small_field_is_flagged_as_a_small_sample(api):
     assert big["provenance"]["small_sample"] is False
 
 
+def without_charts(payload):
+    """The payload without the chart dicts: they are cedh_brain.charts' own rendering of the report rows,
+    checked for equality against the library in test_the_rating_payload_carries_the_librarys_chart_dicts."""
+    return {key: value for key, value in payload.items() if key not in ("provenance", "charts")}
+
+
 def test_the_report_is_the_librarys_own_with_nothing_added_or_computed(api, running, snapshot_file):
     deck_id = save(api)
     served = api.get(f"/api/analysis/ratings?deck={deck_id}&since_days=60")[1]
     library = as_served(rating_report(
         KINNAN_TEXT, Snapshot(snapshot_file), running.workspace.store, running.workspace.combo_cache, Net(), since_days=60
     ))
-    assert without_provenance(served) == library
+    assert without_charts(served) == library
 
 
 # --- decks as analysis subjects --------------------------------------------------------------
@@ -429,3 +435,142 @@ def test_a_failed_analysis_is_not_cached(tmp_path, snapshot_file):
         assert api.get(f"/api/analysis/combos?deck={deck_id}")[0] == 200
     finally:
         running.close()
+
+
+# --- the dashboard summary -----------------------------------------------------------
+
+def test_the_summary_carries_the_commander_figures_and_the_deck_package(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}")
+    assert status == 200, data
+    commander = data["commander"]
+    assert commander["commanders"] == [KINNAN]
+    assert commander["decks"] > 0 and commander["games"] > 0
+    assert commander["win"]["value"] is not None and commander["win"]["players"] > 0
+    share = commander["meta_share"]
+    assert share["submitted"] > 0 and 0 < share["share"] <= 1 and share["matching"] > 0
+    deck = data["deck"]
+    assert deck["field_decks"] == commander["decks"]
+    assert deck["matching_decks"] >= 0
+    for side in (deck["win_rate"], deck["conversion_score"]):
+        assert side["difference"]["value"] is not None or side["difference"]["reason"]
+    assert data["commander_cards"][0]["name"] == KINNAN and data["commander_cards"][0]["found"]
+    assert "provenance" in data
+
+
+def test_the_summary_of_an_unsaved_preview_deck_is_served(api):
+    ref = preview(api, KINNAN_TEXT)
+    status, data = api.get(f"/api/analysis/summary?deck={ref}")
+    assert status == 200 and data["commander"]["decks"] > 0
+
+
+def test_the_summary_of_a_deck_without_a_commander_is_unloadable(api):
+    status, body = api.post("/api/decks/preview", {"source": "// Main\n1 Sol Ring\n"})
+    assert status == 200
+    status, data = api.get(f"/api/analysis/summary?deck=preview:{body['token']}")
+    assert status == 422 and data["error"]
+
+
+def test_the_summary_matches_the_field_summary_for_the_same_filters(api, running):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}&all_time")
+    assert status == 200
+    from cedh_brain.field.summary import summarize_commanders
+    from cedh_brain.commanders import commander_set
+    reference = summarize_commanders(
+        running.workspace.snapshot(), tuple(sorted(commander_set(KINNAN))), since_days=None
+    ).to_dict()
+    assert data["commander"] == reference
+
+
+def test_the_summary_reports_the_evidence_word_of_the_deck_package(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}")
+    assert status == 200
+    assert data["deck"]["evidence"] == "solid"
+
+
+def test_the_summary_carries_the_commanders_best_lists_and_one_opens_as_a_preview(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}&all_time")
+    assert status == 200
+    lists = data["best_lists"]
+    assert lists and lists[0]["player"] and lists[0]["record"]
+    assert lists[0]["commanders"] == [KINNAN]
+    top = lists[0]
+    status, entry = api.get(f"/api/decks/entry?tid={top['tid']}&player={top['player_id']}")
+    assert status == 200 and entry["token"]
+    assert entry["deck"]["commanders"][0]["quantity"] == 1
+    assert len(entry["deck"]["cards"]) > 90
+    front = lambda name: name.split(" // ")[0].strip()
+    served = {front(card["name"]) for card in entry["deck"]["cards"]}
+    assert {front(card["name"]) for card in top["cards"]} <= served
+    status, stats = api.get(f"/api/analysis/stats?deck=preview:{entry['token']}")
+    assert status == 200 and stats["provenance"]["deck"]["commander"] == KINNAN
+
+
+def test_an_unknown_tournament_entry_is_404(api):
+    status, data = api.get("/api/decks/entry?tid=nope&player=nope")
+    assert status == 404
+
+
+def test_the_search_endpoint_finds_a_typed_card(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/search?deck={deck_id}&q=Sol")
+    assert status == 200
+    names = [hit["name"] for hit in data["hits"]]
+    assert any("Sol Ring" in name for name in names)
+
+
+def test_a_preview_source_must_be_text_and_a_dismiss_note_must_be_text(api):
+    status, data = api.post("/api/decks/preview", {"source": 123})
+    assert status == 400
+    deck_id = save(api)
+    status, suggestion = api.post(f"/api/decks/{deck_id}/suggestions",
+                                  {"base_version": 1, "card_out": "Sol Ring", "card_in": "Mana Vault", "reason": "why", "author": "owner"})
+    assert status == 201
+    status, data = api.post(f"/api/decks/{deck_id}/suggestions/{suggestion['id']}/dismiss", {"note": 123})
+    assert status == 400
+
+
+def test_copying_a_saved_deck_notes_where_it_came_from(api, running):
+    deck_id = save(api)
+    status, copy = api.post("/api/decks", {"copy_of": {"deck_id": deck_id}, "name": "The copy"})
+    assert status == 201
+    assert running.workspace.decks.get(copy["deck_id"]).source == "copy of My Kinnan version 1"
+
+
+def test_deleting_needs_the_id_again_as_text(api):
+    deck_id = save(api)
+    status, data = api.post(f"/api/decks/{deck_id}/delete", {"confirm_id": 123})
+    assert status == 400
+    status, data = api.post(f"/api/decks/{deck_id}/delete", {"confirm_id": deck_id})
+    assert status == 200
+
+
+def test_a_dismiss_without_a_note_is_allowed(api):
+    deck_id = save(api)
+    status, suggestion = api.post(f"/api/decks/{deck_id}/suggestions",
+                                  {"base_version": 1, "card_out": "Sol Ring", "card_in": "Mana Vault", "reason": "why", "author": "owner"})
+    assert status == 201
+    status, data = api.post(f"/api/decks/{deck_id}/suggestions/{suggestion['id']}/dismiss", {})
+    assert status == 200
+
+
+def test_a_commander_line_alone_is_a_loadable_deck(api):
+    status, body = api.post("/api/decks/preview", {"source": "// Commander\n1 Kinnan, Bonder Prodigy\n"})
+    assert status == 200 and body["deck"]["commanders"]
+
+
+def test_the_rating_payload_carries_the_librarys_chart_dicts(api):
+    deck_id = save(api)
+    status, report = api.get(f"/api/analysis/ratings?deck={deck_id}&all_time")
+    assert status == 200
+    from cedh_brain.charts.data import composition_curve, composition_type_bars, ratings_forest
+    expected = [ratings_forest(report["ratings"])]
+    if report.get("composition") and report["composition"].get("rows"):
+        expected += [composition_curve(report["composition"]), composition_type_bars(report["composition"])]
+    assert report["charts"] == json.loads(json.dumps(expected))
+    kinds = [chart["kind"] for chart in report["charts"]]
+    assert kinds[0] == "forest"
+    assert all(chart["ticks"] and chart["table"][0] for chart in report["charts"])

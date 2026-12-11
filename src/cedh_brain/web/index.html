@@ -4,22 +4,33 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="cedh brain: local competitive Commander deck statistics">
+<meta name="color-scheme" content="light dark">
 <title>cEDH brain</title>
+<script>
+/* The saved theme before the first paint; with none, the system preference decides through CSS. */
+try {
+  var theme = localStorage.getItem("cedh-theme");
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+} catch (error) { /* the system preference stays in charge */ }
+</script>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
 <a class="skip" href="#app">Skip to the content</a>
 <header class="top">
-  <div class="brand"><a href="#/">cEDH brain</a></div>
+  <div class="brand"><a href="#/">cEDH<span class="dot">·</span>brain</a></div>
   <nav aria-label="Screens" id="nav">
     <a href="#/" data-screen="load">Decks</a>
     <a href="#/package" data-screen="package">Package</a>
     <a href="#/threat" data-screen="threat">Threats</a>
     <a href="#/compare" data-screen="compare">Compare</a>
   </nav>
+  <div class="spacer"></div>
+  <button type="button" id="theme-toggle" aria-label="Switch colour theme"></button>
 </header>
 <section class="bar" id="bar" aria-label="What the numbers are based on" aria-live="polite"></section>
-<main id="app" tabindex="-1"><p>Loading…</p></main>
+<main id="app" tabindex="-1"><p class="loading-line"><span class="spinner" aria-hidden="true"></span>Loading…</p></main>
 <aside id="panel" class="panel" aria-label="Card details" hidden></aside>
 <footer id="credits"><p>Data provided by TopDeck.gg. Card data from Scryfall. Combos from Commander Spellbook. Everything on this page is computed on this computer; "associated with" never means "caused by".</p></footer>
 <script src="/static/charts.js"></script>

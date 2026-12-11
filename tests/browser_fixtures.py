@@ -51,7 +51,9 @@ def page(browser, running):
     page = context.new_page()
     page.requests = []
     page.errors = []
+    page.remote_kinds = []
     page.on("request", lambda request: page.requests.append((request.method, request.url)))
+    page.on("request", lambda request: None if request.url.startswith(page.base) else page.remote_kinds.append(request.resource_type))
     page.on("pageerror", lambda error: page.errors.append(str(error)))
     page.base = running.base
     page.goto(running.base)

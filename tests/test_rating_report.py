@@ -503,3 +503,50 @@ def test_a_rating_report_does_not_refresh_a_warm_combo_cache(tmp_paths):
     report = rating_report_of(deck, Snapshot(SAMPLE), small_store(), tmp_paths / "combos", counting_fetch)
     assert report.combos is not None
     assert small_requests == [], "the deck's own combos come from the cache, not the network"
+
+
+# --- the dashboard's deck rating and cards-analysed figures ---
+
+from cedh_brain.field.rating_report import deck_rating_summary
+
+
+def test_deck_rating_summary_picks_the_word_most_rated_cards_hold():
+    summary = deck_rating_summary({"A": "Strong", "B": "Strong", "C": "Average", "D": "Sub-optimal"})
+    assert summary["rating"] == "Strong"
+    assert summary["shares"]["Strong"] == pytest.approx(0.5)
+    assert summary["shares"]["Average"] == pytest.approx(0.25)
+    assert summary["shares"]["Sub-optimal"] == pytest.approx(0.25)
+    assert summary["rated"] == 4 and summary["rated_of"] == 4
+    assert "composite" in summary["rule"] or "derived" in summary["rule"]
+
+
+def test_a_tie_goes_to_the_more_cautious_word():
+    assert deck_rating_summary({"A": "Strong", "B": "Average"})["rating"] == "Average"
+    assert deck_rating_summary({"A": "Average", "B": "Sub-optimal"})["rating"] == "Sub-optimal"
+
+
+def test_unrated_cards_are_counted_but_never_change_the_word():
+    summary = deck_rating_summary({"A": "Strong", "B": "Not enough data", "C": "Not enough data"})
+    assert summary["rating"] == "Strong" and summary["shares"]["Strong"] == 1.0
+    assert summary["rated"] == 1 and summary["rated_of"] == 3
+
+
+def test_no_rated_card_is_none_with_a_reason_never_a_zero():
+    summary = deck_rating_summary({"A": "Not enough data"})
+    assert summary["rating"] is None and summary["reason"]
+    assert summary["rated"] == 0 and summary["rated_of"] == 1
+    assert all(share is None for share in summary["shares"].values())
+
+
+def test_the_rating_report_carries_the_dashboard_figures(tmp_paths):
+    report = report_of(tmp_path=tmp_paths)
+    data = report.to_dict()
+    assert data["cards_analysed"]["analysed"] == len(data["ratings"])
+    assert data["cards_analysed"]["total"] == len(report.deck_cards)
+    assert data["deck_rating"]["rated"] <= data["cards_analysed"]["analysed"]
+    words = {row["rating"] for row in data["ratings"]}
+    if data["deck_rating"]["rating"] is not None:
+        assert data["deck_rating"]["rating"] in words
+        assert data["deck_rating"]["shares"][data["deck_rating"]["rating"]] == max(
+            share for share in data["deck_rating"]["shares"].values()
+        )

@@ -11,19 +11,22 @@ from typing import Any, Callable
 
 from cedh_brain.cards.store import CardData, CardDataError, CardStore
 from cedh_brain.commanders import commander_label, commander_names, commander_set
-from cedh_brain.deck import Deck
+from cedh_brain.deck import CardEntry, Deck
 from cedh_brain.deckstats.report import deck_report_of
 from cedh_brain.field.deck_combos import deck_combos, deck_combos_dict, load_deck_combos
 from cedh_brain.field.deck_compare import compare_decks, resolve_deck
 from cedh_brain.field.field import build_field, normalise_cards, windowed
 from cedh_brain.field.package_report import package_report
 from cedh_brain.field.presentation import COMBO_CREDIT, TOP_DECK_CREDIT, day_text
+from cedh_brain.field.results import best_lists
 from cedh_brain.field.ratings import card_stats
 from cedh_brain.field.rating_report import NO_RATINGS, rating_report_of, rating_row_dict
+from cedh_brain.charts.data import composition_curve, composition_type_bars, ratings_forest
+from cedh_brain.field.summary import summarize_commanders
 from cedh_brain.field.threat import MAX_COMMANDERS, threat_analysis
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.snapshot import Snapshot
-from cedh_brain.workspace.errors import bad_input, data_source_failed, unloadable
+from cedh_brain.workspace.errors import bad_input, data_source_failed, not_found, unloadable
 from cedh_brain.workspace.refs import Filters
 
 SMALL_SAMPLE = NO_RATINGS  # below this many decks in a field, every rate is an estimate on a small sample
@@ -87,6 +90,7 @@ def card_dict(data: CardData | None, name: str) -> dict[str, Any]:
         "color_identity": list(data.color_identity),
         "legalities": dict(data.legalities),
         "image_uri": data.image_uri,
+        "scryfall_uri": data.scryfall_uri,
         "produced_mana": list(data.produced_mana),
     }
 
@@ -119,6 +123,10 @@ def ratings_payload(
     except CardDataError as error:
         raise data_source_failed(str(error)) from error
     data = report.to_dict()
+    charts = [ratings_forest(data["ratings"])]
+    if data.get("composition") and data["composition"].get("rows"):
+        charts += [composition_curve(data["composition"]), composition_type_bars(data["composition"])]
+    data["charts"] = charts
     problems: list[dict[str, str]] = []
     unavailable = (data.get("associations") or {}).get("combos_unavailable")
     if unavailable:
@@ -309,6 +317,81 @@ def threat_payload(
         **data,
     }
 
+
+def summary_payload(
+    deck: Deck,
+    origin: dict[str, Any],
+    snapshot: Snapshot,
+    store: CardStore,
+    filters: Filters,
+) -> dict[str, Any]:
+    """The dashboard's figures: the commander set's field summary and the deck read as a package against its field.
+
+    The deltas are the package comparison of the deck's non-basic main-deck cards (matching decks versus the rest);
+    a package report already states every label and sample, so nothing is recomputed here.
+    """
+    if not deck.commanders:
+        raise unloadable("the deck names no commander")
+    commanders = deck_commanders(deck)
+    label = commander_label(commanders)
+    summary = summarize_commanders(
+        snapshot, commanders, since_days=filters.since_days, min_players=filters.min_players
+    )
+    include, from_deck = _include_list(deck, (), ())
+    try:
+        report = package_report(
+            snapshot,
+            commanders,
+            include=include,
+            exclude=(),
+            any_=(),
+            since_days=filters.since_days,
+            min_players=filters.min_players,
+            from_deck=from_deck,
+        )
+    except ValueError as error:
+        raise bad_input(str(error)) from error
+    package = report.to_dict()
+    versus = package.get("matching_versus_rest") or {}
+    cards = store.get_many(commanders)
+    return {
+        "provenance": provenance(
+            snapshot,
+            filters,
+            {"deck": label},
+            credits=package.get("credits", (TOP_DECK_CREDIT,)),
+            field_decks={label: summary.decks},
+            deck=origin,
+        ),
+        "commander": summary.to_dict(),
+        "deck": {
+            "include_count": len(include),
+            "field_decks": summary.decks,
+            "matching_decks": (package.get("package") or {}).get("matching_decks"),
+            "evidence": (package.get("package") or {}).get("evidence"),
+            "win_rate": versus.get("win_rate"),
+            "conversion_score": versus.get("conversion_score"),
+            "reading": versus.get("reading"),
+        },
+        "commander_cards": [card_dict(cards.get(name), name) for name in commanders],
+        "best_lists": [item.to_dict() for item in best_lists(
+            snapshot, commanders, since_days=filters.since_days, min_players=filters.min_players
+        )],
+    }
+
+
+def entry_deck(snapshot: Snapshot, tid: str, player_id: str) -> Deck:
+    """One tournament standing's deck, with the quantities and basics the list itself holds."""
+    for tournament in snapshot.tournaments():
+        if tournament.tid != tid:
+            continue
+        for standing in tournament.standings:
+            if standing.player_id == player_id:
+                return Deck(
+                    tuple(CardEntry(name, 1, "commander") for name in standing.commanders),
+                    tuple(CardEntry(name, count, "main") for name, _, count in standing.cards or ()),
+                )
+    raise not_found("tournament entry", f"{tid}/{player_id}")
 
 def compare_payload(
     first: Deck,

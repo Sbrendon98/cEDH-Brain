@@ -510,6 +510,42 @@ Problems found by the live run and what was done:
    `artifact-kinnan-3` (four versions, three suggestions in their lifecycle states) and the "Pair sample"
    editable copy made from the comparison screen.
 
+## Plan 9 UI verification
+
+Verified on the owner's machine against the real snapshot (13,801 tournaments) served from the plan 9 worktree, in a
+real Chromium through Playwright.
+
+Screens and widths (screenshots under `docs/recon/`): the "before" record of the plan 7 page is
+`plan9-before-{load,deck,edit,package,compare}-{1440,768,360}.png` (the old page had one theme only). The "after"
+record of the redesigned page is `plan9-after-{deck-1440,deck-768,deck-360,deck-1440-night,edit-1440-night,
+suggestions-1440,package-1440,package-360,threat-1440,compare-1440,compare-360,pair-1440,pair-360}.png`.
+
+What was exercised, with results:
+
+- The owner's Archidekt deck (`archidekt.com/decks/28932326`, unlisted; read-only) loaded through the page and the
+  summary dashboard filled: commander image, colour icons, Deck Rating (derived from the per-card ratings, the shares
+  stated under it), Cards Analyzed 98 of 98, Meta Share, Cmdr Win Rate, Conv. Score, Total Games, with the window and
+  size selectors under the rows. Win Rate Δ / Conv. Δ honestly read "n/a" with their reason on this data.
+- A partner pair (Thrasios / Tymna) pasted as text: both card images, the "A / B" label, all eight figures, no page
+  errors. (The saved `pair-sample-4` deck from the plan 7 live run has no commander recorded, so its analyses answer
+  "unloadable deck: the deck names no commander" — the page says so plainly rather than guessing.)
+- Edit and save a version, apply/dismiss a suggestion, package analysis, pod threat analysis (two commanders), and
+  compare with a saved deck — driven by the Playwright suite against the fakes (tests/test_page_deck.py,
+  test_page_work.py, test_page_plan9.py), and the screens shown above on the real snapshot.
+- Top decklists: the commander's best recorded lists are shown per window with *Open* (read-only preview) and
+  *Compare* (takes the list into the compare screen through a preview token) — `GET /api/decks/entry`.
+- Themes: system preference by default, the toggle switches both themes (computed backgrounds checked), the choice
+  survives a reload; measured body-text contrast: day 16.98:1, night 12.95:1; nav accent day 5.63:1, night 7.38:1.
+- Keyboard: Tab reaches the form, saved decks and per-deck actions in order; keys 1–4 switch screens; ? opens the
+  shortcut list; Escape closes the card panel (a card that finished loading after Escape no longer reopens it).
+- No horizontal overflow at 360 px and 768 px on every main screen (Playwright assertion on each screen hash).
+- Mutation gate note: the first `analyses.py` run failed its baseline (exit 2) because the mutator runs the baseline
+  in a sandboxed worker where a relative `.venv/bin/python` test command does not exist; every wrapper run therefore
+  passes an absolute test command now. The first background loop's exit codes were unusable (they captured `tail`'s
+  exit), so every file was rerun alone with the real exit code captured in its log.
+
+package), the whole-suite rerun on master, and the final merge.
+
 ## Plan 8 live checks (2026-12-11)
 
 The spec's end-to-end step 6, the same question through the chat route and the page route:

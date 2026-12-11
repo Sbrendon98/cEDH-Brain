@@ -118,12 +118,15 @@ const App = (() => {
   const WINDOWS = [[30, "30 days"], [90, "90 days"], [180, "180 days"], [365, "365 days"], [null, "all time"]];
   const SIZES = [[null, "any size"], [16, "16+ players"], [30, "30+ players"], [50, "50+ players"], [100, "100+ players"]];
 
-  function filterControls() {
+  function filterControls(style = "compact") {
     const windows = WINDOWS.some(([value]) => value === app.filters.since_days) ? WINDOWS : [...WINDOWS, [app.filters.since_days, `${app.filters.since_days} days`]].sort((a, b) => (a[0] === null) - (b[0] === null) || a[0] - b[0]);
-    const windowSelect = h("select", { id: "f-window", "aria-label": "Window before the newest tournament" },
-      windows.map(([value, label]) => h("option", { value: String(value), selected: app.filters.since_days === value }, label)));
-    const sizeSelect = h("select", { id: "f-size", "aria-label": "Smallest tournament size" },
-      SIZES.map(([value, label]) => h("option", { value: String(value), selected: app.filters.min_players === value }, label)));
+    const windowLabel = value => (value === null ? "All Time" : { 30: "Past Month", 90: "Past 3 Months", 180: "Past 6 Months", 365: "Past Year" }[value] || `Past ${value} Days`);
+    const sizeLabel = value => (value === null ? "All Events" : `${value}+ Players`);
+    const idp = style === "dashboard" ? "d" : "f";
+    const windowSelect = h("select", { id: `${idp}-window`, "aria-label": "Window before the newest tournament" },
+      windows.map(([value, label]) => h("option", { value: String(value), selected: app.filters.since_days === value }, style === "dashboard" ? windowLabel(value) : label)));
+    const sizeSelect = h("select", { id: `${idp}-size`, "aria-label": "Smallest tournament size" },
+      SIZES.map(([value, label]) => h("option", { value: String(value), selected: app.filters.min_players === value }, style === "dashboard" ? sizeLabel(value) : label)));
     const changed = () => {
       app.filters = {
         since_days: windowSelect.value === "null" ? null : Number(windowSelect.value),
@@ -133,6 +136,7 @@ const App = (() => {
       route();
     };
     windowSelect.onchange = changed; sizeSelect.onchange = changed;
+    if (style === "dashboard") return [h("span", { class: "select-inline" }, "from ", windowSelect), h("span", { class: "select-inline" }, "in ", sizeSelect)];
     return [h("label", {}, "Window ", windowSelect), h("label", {}, "Size ", sizeSelect)];
   }
 
@@ -227,11 +231,77 @@ const App = (() => {
   }
   document.addEventListener("keydown", event => { if (event.key === "Escape" && !document.getElementById("panel").hidden) closePanel(); });
 
+  /* ---- theme: system preference by default, the toggle's choice remembered ---- */
+  const THEME_KEY = "cedh-theme";
+  const systemTheme = () => (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const currentTheme = () => document.documentElement.dataset.theme || systemTheme();
+
+  function applyTheme(theme) {
+    if (theme === systemTheme()) delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+    const button = document.getElementById("theme-toggle");
+    if (button) {
+      const next = theme === "dark" ? "day" : "night";
+      button.textContent = theme === "dark" ? "☀ Day" : "☾ Night";
+      button.setAttribute("aria-label", `Switch to ${next} mode (currently ${theme} mode)`);
+    }
+  }
+
+  function toggleTheme() {
+    const next = currentTheme() === "dark" ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, next); } catch (error) { /* the choice lasts this visit only */ }
+    applyTheme(next);
+  }
+
+  function initTheme() {
+    applyTheme(currentTheme());
+    document.getElementById("theme-toggle").onclick = toggleTheme;
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (!localStorage.getItem(THEME_KEY)) applyTheme(currentTheme());
+    });
+  }
+
+  /* ---- keyboard shortcuts: 1-4 switch screens, ? lists them ---- */
+  const SHORTCUTS = [
+    ["1", "Decks"], ["2", "Package"], ["3", "Threats"], ["4", "Compare"], ["?", "This list"],
+  ];
+
+  function shortcutsDialog() {
+    const dialog = h("dialog", { id: "shortcuts", "aria-label": "Keyboard shortcuts" },
+      h("h2", {}, "Keyboard shortcuts"),
+      h("ul", { class: "plain" }, SHORTCUTS.map(([key, label]) => h("li", {}, h("kbd", {}, key), ` ${label}`))),
+      h("form", { method: "dialog" }, h("button", { class: "btn" }, "Close")));
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  const SCREEN_KEYS = { "1": "load", "2": "package", "3": "threat", "4": "compare" };
+  document.addEventListener("keydown", event => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const target = event.target;
+    if (target && (target.closest("input, textarea, select") || target.isContentEditable)) return;
+    const screen = SCREEN_KEYS[event.key];
+    if (screen) { location.hash = `#/${screen === "load" ? "" : screen}`; event.preventDefault(); }
+    else if (event.key === "?" && !document.getElementById("shortcuts")) { shortcutsDialog(); event.preventDefault(); }
+  });
+
+  /* ---- pagination: slices of a long list, with a « ‹ n/m › » nav ---- */
+  function pagerNav(page, pages, go, label) {
+    if (pages <= 1) return "";
+    const button = (text, target, disabled, title) => h("button", { type: "button", class: "btn small",
+      disabled: disabled ? "" : null, "aria-label": title, onclick: () => target !== null && go(target) }, text);
+    return h("nav", { class: "pager", "aria-label": label || "Pages" },
+      button("«", 0, page === 0, "First page"), button("‹", page - 1, page === 0, "Previous page"),
+      h("span", { class: "pager-state" }, `page ${page + 1} of ${pages}`),
+      button("›", page + 1, page >= pages - 1, "Next page"), button("»", pages - 1, page >= pages - 1, "Last page"));
+  }
+
   function sectionLinks(items) {
     return h("nav", { class: "tabs", "aria-label": "Sections of this screen" }, items.map(([id, label]) => h("a", { href: `#sec-${id}`, onclick: e => { e.preventDefault(); const t = document.getElementById(`sec-${id}`); if (t) { t.scrollIntoView(); t.focus({ preventScroll: true }); } } }, label)));
   }
 
   async function boot() {
+    initTheme();
     try {
       const config = await get("/api/config");
       if (localStorage.getItem("cedh.filters") === null) app.filters = { ...app.filters, since_days: config.default_window_days };
@@ -241,6 +311,8 @@ const App = (() => {
     route();
   }
 
-  Object.assign(app, { h, get, post, api, ApiFail, filterQuery, enc, na, kindTag, pct, pts, signed, figure, interval, rateFigure, deltaFigure, table, front, plural, ageText, errorBox, setProvenance, renderBar, route, openPanel, closePanel, sectionLinks, boot, main });
+  const deltaClass = v => (v > 0 ? "delta-up" : v < 0 ? "delta-down" : "delta-flat");
+
+Object.assign(app, { h, get, post, api, ApiFail, filterQuery, enc, na, kindTag, pct, pts, signed, figure, deltaClass, filterControls, pagerNav, interval, rateFigure, deltaFigure, table, front, plural, ageText, errorBox, setProvenance, renderBar, route, openPanel, closePanel, sectionLinks, boot, main, applyTheme, currentTheme, toggleTheme });
   return app;
 })();

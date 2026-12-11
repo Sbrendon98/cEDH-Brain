@@ -18,7 +18,7 @@
 
   App.screens.package = async (args, query) => {
     const listing = await get("/api/decks");
-    const commander = h("input", { type: "text", id: "p-commander", name: "commander", size: 50, value: query.get("commander") || "" });
+    const commander = h("input", { type: "text", id: "p-commander", name: "commander", value: query.get("commander") || "" });
     const include = h("textarea", { id: "p-include", name: "include", rows: 4, "aria-label": "Cards every matching deck holds, one per line" }, query.getAll("include").join("\n"));
     const exclude = h("textarea", { id: "p-exclude", name: "exclude", rows: 4, "aria-label": "Cards no matching deck holds, one per line" }, query.getAll("exclude").join("\n"));
     const any = h("textarea", { id: "p-any", name: "any", rows: 4, "aria-label": "Cards shown but never a filter, one per line" }, query.getAll("any").join("\n"));
@@ -56,7 +56,24 @@
   function packageReport(r) {
     const p = r.package, f = r.filter, m = r.matching_versus_rest;
     const out = h("div", {});
-    out.append(h("h2", {}, `Package of ${r.commander}`),
+    const stat = (label, value, sub, kind, title) => h("div", { class: "stat cell", title },
+      h("div", { class: "label" }, label),
+      h("div", { class: "value" }, value, kind ? h("span", { class: `kind kind-${kind}` }, kind) : ""),
+      sub ? h("div", { class: "sub" }, sub) : "");
+    const winDelta = m.win_rate.difference, convDelta = m.conversion_score.difference;
+    out.append(h("div", { class: "package-hero" },
+      h("h2", { class: "page-title" }, f.include.length ? `${f.include.length}-card package` : "Package analysis"),
+      h("p", { class: "page-sub" }, "Statistics in ", h("strong", {}, r.commander)),
+      h("div", { class: "stat-row" },
+        stat("Sample Size", String(p.games), `${p.players} players · ${p.matching_decks} of ${p.field_decks} matching decks`, "counted"),
+        stat("Inclusion Rate", p.share.value === null ? App.na("the field has no decks") : `${(p.share.value * 100).toFixed(1)}%`,
+          p.share.value === null ? "" : "of this commander's decks", "counted"),
+        stat("Win Rate", m.win_rate.matching.value === null ? App.na("no games with a known record") : `${(m.win_rate.matching.value * 100).toFixed(1)}%`,
+          winDelta.value === null ? winDelta.reason : `${App.signed(winDelta.value * 100)} points vs avg`, "estimate",
+          App.interval(m.win_rate.matching.low, m.win_rate.matching.high, App.pct)),
+        stat("Conv. Score", m.conversion_score.matching.value === null ? App.na("no entries with a known top cut") : m.conversion_score.matching.value.toFixed(0),
+          convDelta.value === null ? convDelta.reason : `${App.signed(convDelta.value)} vs avg`, "estimate",
+          App.interval(m.conversion_score.matching.low, m.conversion_score.matching.high, v => v.toFixed(0))))),
       h("p", { id: "package-filter" }, `Includes: ${f.include.join(", ") || "n/a (none named)"}; excludes: ${f.exclude.join(", ") || "none"}; any: ${f.any.join(", ") || "none"}${f.from_deck ? " (the include list is the deck's non-basic cards)" : ""}.`));
     out.append(h("h3", {}, "Decks that match"), table(null, ["Figure", "Value"], [
       ["Matching decks", figure(`${p.matching_decks} of ${p.field_decks}`, "counted", "decks of this commander in the window")],
@@ -87,7 +104,7 @@
 
   App.screens.threat = async (args, query) => {
     const labels = query.getAll("c");
-    const inputs = [0, 1, 2, 3].map(i => h("input", { type: "text", id: `t-c${i + 1}`, name: `c${i + 1}`, size: 40, value: labels[i] || "", "aria-label": `Commander ${i + 1}` }));
+    const inputs = [0, 1, 2, 3].map(i => h("input", { type: "text", id: `t-c${i + 1}`, name: `c${i + 1}`, value: labels[i] || "", "aria-label": `Commander ${i + 1}` }));
     const form = h("form", { id: "threat-form" }, h("div", { class: "row" }, inputs.map((input, i) => h("label", {}, `Commander ${i + 1}`, input))),
       h("p", { class: "muted" }, "One to four commanders, a partner pair as “A / B”. Each is read in its own field over the same window."),
       h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Analyse the pod")));
@@ -167,41 +184,65 @@
 
   App.screens.compare = async (args, query) => {
     const listing = await get("/api/decks");
-    const options = selected => [h("option", { value: "" }, "choose a saved deck"), ...listing.decks.map(d => h("option", { value: d.id, selected: selected === d.id }, `${d.name} (${d.commanders})`))];
-    const second = query.get("second") || "";
-    const first = h("select", { id: "c-first", name: "first" }, options(query.get("first")));
-    const secondSelect = h("select", { id: "c-second", name: "second" }, options(second));
-    const secondText = h("textarea", { id: "c-second-text", name: "second-text", rows: 4, "aria-label": "Or a link or pasted list for the second deck" });
+    const options = selected => [h("option", { value: "" }, "choose a saved deck"), ...listing.decks.map(d => h("option", { value: d.id, selected: selected && !selected.startsWith("preview:") ? selected === d.id : false }, `${d.name} (${d.commanders})`))];
+
+    /* One slot: a saved deck, or a link or pasted list (which becomes a read-only preview). */
+    function slot(which, ref) {
+      const fromPreview = ref && ref.startsWith("preview:");
+      const saved = h("select", { id: `c-${which}`, name: which }, options(fromPreview ? "" : ref));
+      const text = h("textarea", { id: `c-${which}-text`, name: `${which}-text`, rows: 4,
+        "aria-label": `Or a link or pasted list for the ${which === "first" ? "first" : "second"} deck`,
+        placeholder: "a Moxfield, Archidekt or EDHTop16 link, or the list pasted as text" });
+      return { saved, text, ref };
+    }
+    const first = slot("first", query.get("first"));
+    const second = slot("second", query.get("second"));
+
     const form = h("form", { id: "compare-form" }, h("div", { class: "cols" },
-      h("div", {}, h("label", {}, "First deck", first)),
-      h("div", {}, h("label", {}, "Second deck", secondSelect), h("label", {}, "or a link / pasted list (read-only)", secondText))),
-      h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Compare")));
-    const message = h("div", {});
+      h("div", { class: "card" }, h("h3", {}, "First deck"), h("label", {}, "A saved deck", first.saved),
+        h("label", {}, "or a link / pasted list", first.text)),
+      h("div", { class: "card" }, h("h3", {}, "Second deck"), h("label", {}, "A saved deck", second.saved),
+        h("label", {}, "or a link / pasted list", second.text))),
+      h("div", { class: "row" }, h("button", { type: "submit", class: "btn primary" }, "Compare")),
+      h("p", { class: "muted" }, "A deck that is not saved shows as a read-only preview here; you can save it as your deck from the comparison."));
+    const message = h("div", { id: "compare-message", "aria-live": "polite" });
+
+    async function refOf(slot) {
+      const text = slot.text.value.trim();
+      if (text) {
+        const preview = await post("/api/decks/preview", { source: text });
+        sessionStorage.setItem(`cedh.preview.${preview.token}`, JSON.stringify(preview));
+        return `preview:${preview.token}`;
+      }
+      return slot.saved.value || "";
+    }
+
     form.onsubmit = async event => {
       event.preventDefault();
       message.replaceChildren();
       try {
-        let other = secondSelect.value;
-        if (secondText.value.trim()) {
-          const preview = await post("/api/decks/preview", { source: secondText.value });
-          sessionStorage.setItem(`cedh.preview.${preview.token}`, JSON.stringify(preview));
-          other = `preview:${preview.token}`;
+        const firstRef = await refOf(first), secondRef = await refOf(second);
+        if (!firstRef || !secondRef) {
+          message.replaceChildren(errorBox({ error: "Choose two decks", detail: "each side needs a saved deck, or a link or pasted list" }));
+          return;
         }
-        if (!first.value || !other) { message.replaceChildren(errorBox({ error: "Choose two decks", detail: "pick a saved deck first and a second deck, or paste one" })); return; }
-        const q = new URLSearchParams({ first: first.value, second: other });
+        const q = new URLSearchParams({ first: firstRef, second: secondRef });
         location.hash = `#/compare?${q}`;
         if (location.hash === `#/compare?${q}`) App.route();
       } catch (error) { message.replaceChildren(errorBox(error)); }
     };
+
     const result = h("div", { id: "compare-result" });
-    if (query.get("first") && second) {
+    if (query.get("first") && query.get("second")) {
       try {
-        const report = await get(`/api/analysis/compare?first=${enc(query.get("first"))}&second=${enc(second)}&${App.filterQuery()}`);
+        const report = await get(`/api/analysis/compare?first=${enc(query.get("first"))}&second=${enc(query.get("second"))}&${App.filterQuery()}`);
         App.setProvenance(report.provenance);
-        result.append(compareReport(report, query.get("first"), second));
+        result.append(compareReport(report, query.get("first"), query.get("second")));
       } catch (error) { result.append(errorBox(error)); }
     }
-    return h("div", {}, h("h1", {}, "Compare two decks"), form, message, result);
+    return h("div", {}, h("h1", { class: "page-title" }, "Compare two decks"),
+      h("p", { class: "page-sub" }, "Either deck can be a saved deck, a link, or a list pasted as text."),
+      form, message, result);
   };
 
   function compareReport(r, firstRef, secondRef) {

@@ -194,6 +194,16 @@ class Workspace:
             **_warnings(deck, self.store),
         }
 
+    def entry(self, tid: Any, player_id: Any) -> dict[str, Any]:
+        """A tournament standing's deck as an unsaved preview, so a top list can be analysed or compared."""
+        deck = analyses.entry_deck(self.snapshot(), require_text(tid, "tid"), require_text(player_id, "player"))
+        return {
+            "token": self.previews.remember(deck),
+            "deck": deck_to_dict(deck),
+            "name": suggested_name(deck),
+            **_warnings(deck, self.store),
+        }
+
     def create_deck(self, *, source: Any = None, ref: DeckRef | None = None, name: Any) -> dict[str, Any]:
         """Save a deck as the owner's own at version 1: read from ``source``, or copied from a deck ``ref`` names."""
         if (source is None) == (ref is None):
@@ -311,6 +321,13 @@ class Workspace:
         return self._cached(
             "ratings", (pinned,), filters, None,
             lambda snapshot: analyses.ratings_payload(deck, origin, snapshot, self.store, self.combo_cache, self.fetch, filters),
+        )
+
+    def summary(self, ref: DeckRef, filters: Filters) -> dict[str, Any]:
+        pinned, deck, origin = self.resolve(ref)
+        return self._cached(
+            "summary", (pinned,), filters, None,
+            lambda snapshot: analyses.summary_payload(deck, origin, snapshot, self.store, filters),
         )
 
     def stats(self, ref: DeckRef, filters: Filters) -> dict[str, Any]:
