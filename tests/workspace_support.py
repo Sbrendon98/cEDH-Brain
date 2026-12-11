@@ -106,7 +106,9 @@ class Running:
         self.thread.join(timeout=5)
 
 
-def start(tmp_path: Path, net: Net | None = None, snapshot_source: Path | None = None) -> Running:
+def start(
+    tmp_path: Path, net: Net | None = None, snapshot_source: Path | None = None, default_window_days: int | None = 180
+) -> Running:
     """A workspace server on a free port over a fresh data directory and a copy of the combined snapshot."""
     data_dir = tmp_path / "data"
     snapshot = data_dir / "topdeck" / "snapshot.jsonl.gz"
@@ -116,7 +118,7 @@ def start(tmp_path: Path, net: Net | None = None, snapshot_source: Path | None =
         snapshot.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(snapshot_source, snapshot)
     net = net or Net()
-    workspace = Workspace(snapshot, data_dir, fetch=net)
+    workspace = Workspace(snapshot, data_dir, fetch=net, default_window_days=default_window_days)
     server = create_server(snapshot, 0, workspace=workspace)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

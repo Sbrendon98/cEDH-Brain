@@ -19,3 +19,5 @@ def running(tmp_path, snapshot_file):
 @pytest.fixture
 def api(running):
     return Client(running.base)
+
+from tests.browser_fixtures import browser, page  # noqa: E402,F401  (fixtures of the browser tests)

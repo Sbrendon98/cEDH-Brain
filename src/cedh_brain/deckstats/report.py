@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from cedh_brain.cards.resolve import ResolvedDeck, resolve_deck
+from cedh_brain.deck import Deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
 from cedh_brain.combos import Combo, ComboReport, UnexpectedComboResponse, find_combos
@@ -561,7 +562,17 @@ def deck_report(
     refresh_combos: bool = False,
 ) -> DeckReport:
     """Load a deck from a link or pasted text and measure it; a combo failure does not stop the report."""
-    deck = load_deck(source, fetch)
+    return deck_report_of(load_deck(source, fetch), store, combo_cache, fetch, refresh_combos)
+
+
+def deck_report_of(
+    deck: Deck,
+    store: CardStore,
+    combo_cache: Path,
+    fetch=default_fetch,
+    refresh_combos: bool = False,
+) -> DeckReport:
+    """Measure a deck already loaded (a saved version, say); a combo failure does not stop the report."""
     resolved = resolve_deck(deck, store)
     comp = composition(resolved)
     tags = tag_summary(resolved)

@@ -5,6 +5,8 @@
 
   const IMPORT_HINT = "What to try: a public or unlisted Moxfield or Archidekt deck link, an EDHTop16 decklist link, or the list pasted as text with one card per line, such as `1 Sol Ring`, and the commander under a `// Commander` line.";
   const TYPE_ORDER = ["Creature", "Planeswalker", "Artifact", "Enchantment", "Instant", "Sorcery", "Battle", "Land"];
+  /* Why a rating row has no figure: the library's own first reason, else the plain absence of games. */
+  const why = row => (row.reasons && row.reasons.length ? row.reasons[0] : "no games with a known record");
   const GROUP_NOTE = "Rating words and differences are associated with the field's results, never a cause.";
 
   /* ------------------------------------------------------------ screen 1: load */
@@ -252,8 +254,8 @@
         h("button", { type: "button", class: "link", onclick: e => openCard(row.name, e.currentTarget) }, row.name),
         `${row.decks_with} / ${row.decks_without}`,
         row.play_rate === null ? na("no field") : figure(pct(row.play_rate), "counted"),
-        row.win_rate_with === null ? na("no games") : figure(pct(row.win_rate_with), "estimate", `${row.games_with} games`),
-        row.win_rate_without === null ? na("no games") : figure(pct(row.win_rate_without), "estimate", `${row.games_without} games`),
+        row.win_rate_with === null ? na(why(row)) : figure(pct(row.win_rate_with), "estimate", `${row.games_with} games`),
+        row.win_rate_without === null ? na(why(row)) : figure(pct(row.win_rate_without), "estimate", `${row.games_without} games`),
         deltaFigure(row.win_delta, `${row.decks_with} with, ${row.decks_without} without`, row.reasons[0]),
         deltaFigure(row.cut_delta, `${row.decks_with} with, ${row.decks_without} without`, row.reasons[0]),
         h("span", { title: row.reasons.join(" ") }, row.rating),
@@ -395,8 +397,8 @@
       out.push(h("ul", { class: "plain", id: "card-usage" },
         h("li", {}, "Rating: ", h("strong", {}, u.rating), h("span", { class: "kind kind-estimate" }, "estimate")),
         h("li", {}, "Play rate: ", u.play_rate === null ? na("no decks") : figure(pct(u.play_rate), "counted", `${u.decks_with} of ${decks} decks`)),
-        h("li", {}, "Win rate with the card: ", u.win_rate_with === null ? na("no games") : figure(pct(u.win_rate_with), "estimate", `${u.games_with} games`)),
-        h("li", {}, "Win rate without: ", u.win_rate_without === null ? na("no games") : figure(pct(u.win_rate_without), "estimate", `${u.games_without} games`)),
+        h("li", {}, "Win rate with the card: ", u.win_rate_with === null ? na(why(u)) : figure(pct(u.win_rate_with), "estimate", `${u.games_with} games`)),
+        h("li", {}, "Win rate without: ", u.win_rate_without === null ? na(why(u)) : figure(pct(u.win_rate_without), "estimate", `${u.games_without} games`)),
         h("li", {}, "Win difference: ", deltaFigure(u.win_delta, `${u.decks_with} with, ${u.decks_without} without`, "not available")),
         h("li", {}, "Top-cut difference: ", deltaFigure(u.cut_delta, `${u.decks_with} with, ${u.decks_without} without`, "not available"))));
       if (u.reasons.length) out.push(h("p", { class: "muted" }, u.reasons.join(" ")));

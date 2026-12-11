@@ -119,8 +119,9 @@ const App = (() => {
   const SIZES = [[null, "any size"], [16, "16+ players"], [30, "30+ players"], [50, "50+ players"], [100, "100+ players"]];
 
   function filterControls() {
+    const windows = WINDOWS.some(([value]) => value === app.filters.since_days) ? WINDOWS : [...WINDOWS, [app.filters.since_days, `${app.filters.since_days} days`]].sort((a, b) => (a[0] === null) - (b[0] === null) || a[0] - b[0]);
     const windowSelect = h("select", { id: "f-window", "aria-label": "Window before the newest tournament" },
-      WINDOWS.map(([value, label]) => h("option", { value: String(value), selected: app.filters.since_days === value }, label)));
+      windows.map(([value, label]) => h("option", { value: String(value), selected: app.filters.since_days === value }, label)));
     const sizeSelect = h("select", { id: "f-size", "aria-label": "Smallest tournament size" },
       SIZES.map(([value, label]) => h("option", { value: String(value), selected: app.filters.min_players === value }, label)));
     const changed = () => {
@@ -231,6 +232,10 @@ const App = (() => {
   }
 
   async function boot() {
+    try {
+      const config = await get("/api/config");
+      if (localStorage.getItem("cedh.filters") === null) app.filters = { ...app.filters, since_days: config.default_window_days };
+    } catch (error) { /* the built-in default stays */ }
     try { app.summary = await get("/api/summary"); } catch (error) { /* the bar shows what it can */ }
     window.addEventListener("hashchange", route);
     route();

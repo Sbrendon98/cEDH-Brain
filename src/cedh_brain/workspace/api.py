@@ -89,6 +89,7 @@ def _search(ws: Workspace, params, query, body) -> Any:
 
 
 ROUTES: list[tuple[str, str, Handler, int]] = [
+    ("GET", r"/api/config", lambda ws, p, q, b: ws.config(), 200),
     ("GET", r"/api/decks", lambda ws, p, q, b: ws.list_decks(), 200),
     ("POST", r"/api/decks", _create, CREATED),
     ("POST", r"/api/decks/preview", lambda ws, p, q, b: ws.preview(b.get("source")), 200),
@@ -131,6 +132,7 @@ ROUTES: list[tuple[str, str, Handler, int]] = [
     ("POST", r"/api/edit-preview", lambda ws, p, q, b: ws.preview_edit(b.get("deck"), b.get("operation")), 200),
     ("GET", r"/api/search", _search, 200),
     ("GET", r"/api/analysis/ratings", lambda ws, p, q, b: ws.ratings(ref_from(q), filters_from(q)), 200),
+    ("GET", r"/api/analysis/stats", lambda ws, p, q, b: ws.stats(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/combos", lambda ws, p, q, b: ws.deck_combos(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/card", _card, 200),
     ("GET", r"/api/analysis/package", _package, 200),
@@ -189,7 +191,7 @@ class Api:
             if route_method == method:
                 params = {name: urllib.parse.unquote(value) for name, value in match.groupdict().items()}
                 try:
-                    return status, handler(self.workspace, params, Query(query_text), body or {})
+                    return status, handler(self.workspace, params, Query(query_text, self.workspace.default_window_days), body or {})
                 except Exception as error:
                     raise to_api_error(error) from error
         raise method_not_allowed(method, sorted({item[0] for item in matched}))

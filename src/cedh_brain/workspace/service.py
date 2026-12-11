@@ -18,6 +18,7 @@ from cedh_brain.deck import Deck
 from cedh_brain.edit import EditResult, search_candidates, suggest_names
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.field import build_field
+from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT
 from cedh_brain.field.ratings import card_stats
 from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
@@ -29,7 +30,7 @@ from cedh_brain.store.suggestions import SuggestionStore
 from cedh_brain.workspace import analyses
 from cedh_brain.workspace.errors import bad_input, unloadable, not_found
 from cedh_brain.workspace.preview import apply_edit_operation, deck_from_body, describe_edit
-from cedh_brain.workspace.refs import DeckRef, Filters, Previews, require_text, require_whole
+from cedh_brain.workspace.refs import DEFAULT_WINDOW_DAYS, DeckRef, Filters, Previews, require_text, require_whole
 
 COMBO_CACHE_DIR = "combos"
 NOTE_MEANING = "text: a one-line change note"
@@ -108,7 +109,9 @@ class Workspace:
         fetch: Callable | None = None,
         decks: DeckStore | None = None,
         suggestions: SuggestionStore | None = None,
+        default_window_days: int | None = DEFAULT_WINDOW_DAYS,
     ):
+        self.default_window_days = default_window_days
         self.data_dir = Path(data_dir) if data_dir else config.data_dir()
         self.snapshot_path = Path(snapshot_path) if snapshot_path else config.snapshot_path(self.data_dir)
         self.fetch = serial(fetch if fetch is not None else default_fetch)
@@ -159,6 +162,14 @@ class Workspace:
         return ref.pinned(version.number), version.deck, origin
 
     # --- decks -------------------------------------------------------------------------------
+
+    def config(self) -> dict[str, Any]:
+        """What the page needs before it asks for anything else: the starting window, the snapshot's name, the credits."""
+        return {
+            "default_window_days": self.default_window_days,
+            "snapshot": self.snapshot_path.name,
+            "credits": [TOP_DECK_CREDIT, CARD_CREDIT, COMBO_CREDIT],
+        }
 
     def list_decks(self) -> dict[str, Any]:
         return {"decks": [item.to_dict() for item in self.decks.list_decks()], "damaged": list(self.decks.damaged_entries())}
@@ -300,6 +311,13 @@ class Workspace:
         return self._cached(
             "ratings", (pinned,), filters, None,
             lambda snapshot: analyses.ratings_payload(deck, origin, snapshot, self.store, self.combo_cache, self.fetch, filters),
+        )
+
+    def stats(self, ref: DeckRef, filters: Filters) -> dict[str, Any]:
+        pinned, deck, origin = self.resolve(ref)
+        return self._cached(
+            "stats", (pinned,), filters, None,
+            lambda snapshot: analyses.stats_payload(deck, origin, snapshot, self.store, self.combo_cache, self.fetch, filters),
         )
 
     def deck_combos(self, ref: DeckRef, filters: Filters) -> dict[str, Any]:

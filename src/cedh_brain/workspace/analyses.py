@@ -12,6 +12,7 @@ from typing import Any, Callable
 from cedh_brain.cards.store import CardData, CardDataError, CardStore
 from cedh_brain.commanders import commander_label, commander_names, commander_set
 from cedh_brain.deck import Deck
+from cedh_brain.deckstats.report import deck_report_of
 from cedh_brain.field.deck_combos import deck_combos, deck_combos_dict, load_deck_combos
 from cedh_brain.field.deck_compare import compare_decks, resolve_deck
 from cedh_brain.field.field import build_field, normalise_cards, windowed
@@ -136,6 +137,54 @@ def ratings_payload(
             problems=problems,
         ),
         **data,
+    }
+
+
+def stats_payload(
+    deck: Deck,
+    origin: dict[str, Any],
+    snapshot: Snapshot,
+    store: CardStore,
+    combo_cache: Path,
+    fetch: Callable,
+    filters: Filters,
+) -> dict[str, Any]:
+    """The deck report (composition, mana, hands, profile, tags) plus each card's type for grouping."""
+    if not deck.commanders:
+        raise unloadable("the deck names no commander")
+    label = commander_label(entry.name for entry in deck.commanders)
+    try:
+        report = deck_report_of(deck, store, combo_cache, fetch)
+    except CardDataError as error:
+        raise data_source_failed(str(error)) from error
+    field = build_field(
+        snapshot, commander_names(entry.name for entry in deck.commanders), since_days=filters.since_days, min_players=filters.min_players
+    )
+    problems = [{"part": "the deck's own combos", "detail": report.combos_unavailable}] if report.combos_unavailable else []
+    return {
+        "provenance": provenance(
+            snapshot,
+            filters,
+            {"deck": label},
+            credits=report.credits,
+            field_decks={label: len(field)},
+            deck={**origin, "commander": label},
+            problems=problems,
+        ),
+        **report.to_dict(),
+        "cards": [_card_row(resolved) for resolved in (*report.resolved.commanders, *report.resolved.cards)],
+    }
+
+
+def _card_row(resolved: Any) -> dict[str, Any]:
+    entry, data = resolved.entry, resolved.data
+    return {
+        "name": entry.name,
+        "board": entry.board,
+        "quantity": entry.quantity,
+        "found": data is not None,
+        "type_line": None if data is None else data.type_line,
+        "mana_cost": None if data is None else data.mana_cost,
     }
 
 

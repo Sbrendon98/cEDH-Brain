@@ -34,8 +34,9 @@ def require_whole(value: Any, name: str) -> int:
 class Query:
     """A parsed query string: a parameter may repeat, so a card list is one parameter given once per card."""
 
-    def __init__(self, text: str = ""):
+    def __init__(self, text: str = "", default_window_days: int | None = DEFAULT_WINDOW_DAYS):
         self._values = urllib.parse.parse_qs(text, keep_blank_values=True)
+        self.default_window_days = default_window_days
 
     def one(self, name: str) -> str | None:
         values = self._values.get(name)
@@ -85,7 +86,7 @@ def filters_from(query: Query) -> Filters:
         if days is not None:
             raise bad_input("since_days and all_time exclude each other")
         return Filters(None, query.whole("min_players"))
-    return Filters(DEFAULT_WINDOW_DAYS if days is None else days, query.whole("min_players"))
+    return Filters(query.default_window_days if days is None else days, query.whole("min_players"))
 
 
 @dataclass(frozen=True)

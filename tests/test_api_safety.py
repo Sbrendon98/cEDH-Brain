@@ -150,3 +150,26 @@ def test_the_plan_two_summary_and_commander_endpoints_still_answer(running):
     assert status == 200 and commander["commander"] == "Kinnan, Bonder Prodigy"
     status, headers, text = raw(running, "GET", "/")
     assert status == 200 and headers["Content-Type"].startswith("text/html") and "cEDH brain" in text
+
+
+def test_the_page_is_told_the_default_window_and_where_its_data_is(running):
+    status, _, config = raw(running, "GET", "/api/config")
+    assert status == 200
+    assert config == {"default_window_days": 180, "snapshot": "snapshot.jsonl.gz", "credits": [
+        "Data provided by TopDeck.gg", "Card data from Scryfall", "Combos from Commander Spellbook"]}
+
+
+def test_an_analysis_without_a_window_uses_the_default_the_server_was_started_with(tmp_path, snapshot_file):
+    from tests.workspace_support import Client, start
+
+    running = start(tmp_path, snapshot_source=snapshot_file, default_window_days=30)
+    try:
+        api = Client(running.base)
+        assert api.get("/api/config")[1]["default_window_days"] == 30
+        token = api.post("/api/decks/preview", {"source": KINNAN_TEXT})[1]["token"]
+        report = api.get(f"/api/analysis/ratings?deck=preview:{token}")[1]
+        assert report["provenance"]["filters"]["since_days"] == 30
+        assert api.get(f"/api/analysis/ratings?deck=preview:{token}&all_time")[1]["provenance"]["filters"]["since_days"] is None
+        assert api.get(f"/api/analysis/ratings?deck=preview:{token}&since_days=90")[1]["provenance"]["filters"]["since_days"] == 90
+    finally:
+        running.close()
