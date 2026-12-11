@@ -48,7 +48,7 @@ Any file with mutation sites works; `Scan: 0 mutation sites in …` for a site-f
 
 ## The wrapper's --mutator flag
 
-`scripts/mutate_progress.py` defaults to the nearest runnable `.tools/mutator/mutator` found by walking up from the repository root, so a worktree whose own copy is missing or not runnable falls back to the main repository's copy automatically. `--mutator PATH` overrides this explicitly:
+`scripts/mutate_progress.py` walks up from the repository root to the nearest `.tools/mutator/mutator` and picks the first candidate that passes a quick probe: `<tool> --scan src/cedh_brain/commanders.py` must exit 0 and print a `Scan:` line (the probe is cheap — a scan runs no tests — and is cached per path). Merely existing and being executable is not enough, because a worktree's CoW copy always satisfies both while its venv may be broken; a broken copy is skipped and the walk falls through to the main repository's copy. If no copy passes the probe, the wrapper prints a message naming this note and exits 2 before running anything. `--mutator PATH` skips the search and uses the given path as it is:
 
 ```bash
 python scripts/mutate_progress.py --mutator /path/to/main/.tools/mutator/mutator src/cedh_brain/cli.py

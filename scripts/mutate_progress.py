@@ -12,6 +12,7 @@ import argparse
 import re
 import subprocess
 import sys
+import functools
 import os
 import threading
 import time
@@ -40,16 +41,46 @@ Exit codes are the mutator's own: 0 all killed, 2 baseline failed,
 3 a mutant survived. Any other exit code is returned as it is.
 """
 
-def default_mutator(start: Path | None = None) -> str:
-    """Nearest runnable .tools/mutator/mutator, walking up to the main repo."""
+NO_TOOL_NOTE = "docs/recon/2026-12-11-mutator-tool-setup.md"
+PROBE_FILE = "src/cedh_brain/commanders.py"
+
+
+def default_mutator(
+    start: Path | None = None, probe: Callable[[str], bool] | None = None
+) -> str | None:
+    """Nearest .tools/mutator/mutator whose quick --scan probe succeeds.
+
+    A worktree copy can exist and be runnable while its environment is
+    broken, so a candidate is only chosen when the probe passes. The walk
+    up the tree reaches the main repository's copy as the last candidate.
+    """
 
     start = Path(start) if start is not None else Path(__file__).resolve().parents[1]
-    fallback = start / ".tools" / "mutator" / "mutator"
+    probe = probe or _probe_tool
     for candidate in [start, *start.parents]:
         path = candidate / ".tools" / "mutator" / "mutator"
-        if path.is_file() and os.access(path, os.X_OK):
+        if path.is_file() and os.access(path, os.X_OK) and probe(str(path)):
             return str(path)
-    return str(fallback)
+    return None
+
+
+@functools.lru_cache(maxsize=None)
+def _probe_tool(path: str) -> bool:
+    """Run `<tool> --scan` on a small known file; a Scan line means it works."""
+
+    known = Path(__file__).resolve().parents[1] / PROBE_FILE
+    if not known.is_file():
+        return False
+    try:
+        result = subprocess.run(
+            [path, "--scan", str(known)],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and "Scan:" in result.stdout
 
 
 def fmt_elapsed(seconds: float) -> str:
@@ -275,7 +306,12 @@ def _scan_total(mutator: str, path: str, spawn: Callable) -> tuple[int | None, s
     return total, None
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    probe: Callable[[str], bool] | None = None,
+    spawn: Callable | None = None,
+    out: Callable[[str], None] | None = None,
+) -> int:
     if argv and ("-h" in argv or "--help" in argv):
         print(HELP, end="")
         return 0
@@ -284,7 +320,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("files", nargs="*")
     args, passthrough = parser.parse_known_args(argv)
     if args.mutator is None:
-        args.mutator = default_mutator(Path(__file__).resolve().parents[1])
+        args.mutator = default_mutator(Path(__file__).resolve().parents[1], probe=probe)
+        if args.mutator is None:
+            printer = out or print
+            printer(
+                "No working mutator found in this tree or the main repository; "
+                f"see {NO_TOOL_NOTE} for how to set it up.\n"
+            )
+            return 2
     if not args.files:
         print(HELP, end="")
         return 2
@@ -292,8 +335,9 @@ def main(argv: list[str] | None = None) -> int:
         args.files,
         passthrough,
         args.mutator,
-        out=print,
+        out=out or print,
         terminal=sys.stdout.isatty(),
+        spawn=spawn,
     )
 
 
