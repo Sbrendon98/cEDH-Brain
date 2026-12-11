@@ -29,7 +29,7 @@ from cedh_brain.field.combo_stats import (
 from cedh_brain.field.estimates import proportion
 from cedh_brain.field.field import BASIC_LANDS, DEFAULT_WINDOW_DAYS, CommanderField, build_field, windowed
 from cedh_brain.field.package import package_roles
-from cedh_brain.field.package_report import percent_or
+from cedh_brain.field.package_report import count_text, percent_or
 from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_text
 from cedh_brain.snapshot import Snapshot, front_face, is_complete
 
@@ -50,12 +50,19 @@ READING = (
 
 
 @dataclass(frozen=True)
+class WinCondition:
+    feature: str  # a feature some played combo produces
+    combos: int  # played combos that produce it
+    decks: int  # decks of the field running at least one of those combos
+
+
+@dataclass(frozen=True)
 class CommanderThreat:
     commanders: tuple[str, ...]  # the sorted front-face names of the commander set
     field_decks: int  # decks of this commander with a complete list in the window
     decks_with_list: int  # decks with a complete list in the window, all commanders
     combos: FieldComboStats  # the field's combo rows, trimmed to ``top``
-    win_conditions: tuple[tuple[str, int], ...]  # (feature, decks running a combo that produces it), most decks first
+    win_conditions: tuple[WinCondition, ...]  # most decks first, then most combos, then name
 
     @property
     def meta_share(self) -> float | None:
@@ -221,14 +228,16 @@ def _running(field: CommanderField, combo: Combo) -> frozenset[int]:
     return frozenset(index for index, entry in enumerate(field.entries) if roles.matches(entry))
 
 
-def _win_conditions(field: CommanderField, rows: tuple[ComboRow, ...]) -> tuple[tuple[str, int], ...]:
+def _win_conditions(field: CommanderField, rows: tuple[ComboRow, ...]) -> tuple[WinCondition, ...]:
+    combos: dict[str, int] = {}
     decks: dict[str, set[int]] = {}
     for row in rows:
         running = _running(field, row.combo)
-        for feature in row.combo.produces:
+        for feature in dict.fromkeys(row.combo.produces):
+            combos[feature] = combos.get(feature, 0) + 1
             decks.setdefault(feature, set()).update(running)
-    counted = [(feature, len(positions)) for feature, positions in decks.items()]
-    return tuple(sorted(counted, key=lambda item: (-item[1], item[0])))
+    found = [WinCondition(feature, combos[feature], len(decks[feature])) for feature in combos]
+    return tuple(sorted(found, key=lambda item: (-item.decks, -item.combos, item.feature)))
 
 
 def _shared(full: list[tuple[tuple[str, ...], FieldComboStats]]) -> tuple[SharedCombo, ...]:
@@ -256,8 +265,11 @@ def _play_text(names: tuple[str, ...], row: ComboRow) -> str:
 def _win_line(threat: CommanderThreat) -> str:
     if not threat.win_conditions:
         return f"win conditions: {NO_WINNING_LISTS} (counted)"
-    items = "; ".join(f"{feature} {count} of {threat.field_decks} decks" for feature, count in threat.win_conditions)
-    return f"win conditions: {items} (counted; decks running a combo that produces it, associated with)"
+    items = "; ".join(
+        f"{item.feature} {count_text(item.combos, 'combo')}, run by {item.decks} of {threat.field_decks} decks"
+        for item in threat.win_conditions
+    )
+    return f"win conditions: {items} (counted; decks running at least one of those combos, associated with)"
 
 
 def _combo_lines(row: ComboRow) -> list[str]:
@@ -299,7 +311,9 @@ def _threat_dict(threat: CommanderThreat) -> dict:
         "field_decks": threat.field_decks,
         "decks_with_list": threat.decks_with_list,
         "meta_share": {"value": round_value(threat.meta_share), "basis": "counted"},
-        "win_conditions": [{"feature": feature, "decks": count} for feature, count in threat.win_conditions],
+        "win_conditions": [
+            {"feature": item.feature, "combos": item.combos, "decks": item.decks} for item in threat.win_conditions
+        ],
         "combos": _combos_dict(threat.combos),
     }
 

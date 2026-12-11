@@ -83,6 +83,10 @@ def text_of(report):
     return "\n".join(line for _, _, lines in report.sections() for line in lines)
 
 
+def win_list(threat):
+    return [(item.feature, item.combos, item.decks) for item in threat.win_conditions]
+
+
 def deck(player, names, wins=2, draws=1, losses=1, commanders=("Solo Commander",)):
     """A complete 100-card standing: its named cards, then filler unique to the player."""
     cards = [(name, "", 1) for name in names] + [(f"Filler {player} {n}", "", 1) for n in range(99 - len(names))]
@@ -94,6 +98,7 @@ def snapshot_of(tmp_path, *standings):
         tmp_path / "topdeck" / "snapshot.jsonl.gz",
         [Tournament("t1", "Cup", 1_700_000_000, 0, tuple(standings), frozenset())],
     )
+
 
 @pytest.fixture
 def report(tmp_path):
@@ -149,7 +154,7 @@ def test_the_win_conditions_count_each_deck_once_per_feature(tmp_path):
     report = threat_analysis(snapshot, ["Solo Commander"], cache_dir=tmp_path, fetch=fetch)
     (threat,) = report.threats
     assert threat.field_decks == 4
-    assert threat.win_conditions == (("Infinite mana", 3), ("Win the game", 2))
+    assert win_list(threat) == [("Infinite mana", 2, 3), ("Win the game", 1, 2)]
 
 
 def test_a_commander_with_no_field_says_so_and_the_others_still_print(tmp_path):
@@ -210,8 +215,8 @@ def test_top_trims_each_list_and_the_shared_list_keeps_every_combo(tmp_path):
 def test_the_win_conditions_are_counted_over_every_played_combo_not_the_top(tmp_path):
     report = threat_analysis(Snapshot(PAIRS), [TT_LABEL], cache_dir=tmp_path, fetch=pod_fetch(ANSWERS), top=1)
     (threat,) = report.threats
-    assert threat.win_conditions == (("Infinite mana", 22), ("Win the game", 22))
-    assert "win conditions: Infinite mana 22 of 22 decks; Win the game 22 of 22 decks" in text_of(report)
+    assert win_list(threat) == [("Infinite mana", 1, 22), ("Win the game", 1, 22)]
+    assert "win conditions: Infinite mana 1 combo, run by 22 of 22 decks; Win the game 1 combo, run by 22 of 22 decks" in text_of(report)
 
 
 def test_the_min_players_rule_applies_to_every_field(tmp_path):
@@ -246,7 +251,7 @@ def test_a_combo_naming_the_commander_and_a_basic_land_counts_decks_by_its_other
     snapshot = snapshot_of(tmp_path, deck("d1", ["A"]), deck("d2", ["B"]))
     fetch = pod_fetch({frozenset({"Solo Commander"}): [variant("1", ["Solo Commander", "A", "Forest"], produces=["Win the game"])]})
     (threat,) = threat_analysis(snapshot, ["Solo Commander"], cache_dir=tmp_path, fetch=fetch).threats
-    assert threat.win_conditions == (("Win the game", 1),)
+    assert win_list(threat) == [("Win the game", 1, 1)]
 
 
 def test_features_with_the_same_deck_count_are_ordered_by_name(tmp_path):
@@ -255,7 +260,7 @@ def test_features_with_the_same_deck_count_are_ordered_by_name(tmp_path):
         {frozenset({"Solo Commander"}): [variant("1", ["A"], produces=["Win the game"]), variant("2", ["B"], produces=["Infinite mana"])]}
     )
     (threat,) = threat_analysis(snapshot, ["Solo Commander"], cache_dir=tmp_path, fetch=fetch).threats
-    assert threat.win_conditions == (("Infinite mana", 1), ("Win the game", 1))
+    assert win_list(threat) == [("Infinite mana", 1, 1), ("Win the game", 1, 1)]
 
 
 def test_a_combo_shared_by_more_commanders_is_listed_first(tmp_path):
@@ -278,3 +283,55 @@ def test_a_combo_shared_by_more_commanders_is_listed_first(tmp_path):
     report = threat_analysis(snapshot, ["X", "Y", "Z"], cache_dir=tmp_path, fetch=fetch)
     assert [item.combo.id for item in report.shared] == ["1", "2"]
     assert len(report.shared[0].by_commander) == 3 and len(report.shared[1].by_commander) == 2
+
+
+def test_the_meta_share_counts_complete_lists_of_the_set_over_complete_lists_of_all(tmp_path):
+    incomplete = Standing("x3", "x3", 2, 1, 1, ("X",), None)
+    snapshot = snapshot_of(
+        tmp_path,
+        deck("x1", ["A"], commanders=("X",)),
+        deck("x2", ["A"], commanders=("X",)),
+        incomplete,
+        deck("y1", ["B"], commanders=("Y",)),
+    )
+    report = threat_analysis(snapshot, ["X"], cache_dir=tmp_path, fetch=pod_fetch({}))
+    (threat,) = report.threats
+    assert (threat.field_decks, threat.decks_with_list) == (2, 3)
+    assert threat.meta_share == pytest.approx(2 / 3)
+
+
+def test_min_players_moves_the_meta_share_denominator_with_the_field(tmp_path):
+    small = Tournament(
+        "small", "Small", 1_700_000_000, 0, (deck("x1", ["A"], commanders=("X",)), deck("y1", ["B"], commanders=("Y",))), frozenset()
+    )
+    big = Tournament(
+        "big",
+        "Big",
+        1_700_000_500,
+        0,
+        (deck("x2", ["A"], commanders=("X",)), deck("y2", ["B"], commanders=("Y",)), deck("y3", ["B"], commanders=("Y",))),
+        frozenset(),
+    )
+    snapshot = Snapshot(tmp_path / "snapshot.jsonl.gz", [small, big])
+    everything = threat_analysis(snapshot, ["X"], cache_dir=tmp_path, fetch=pod_fetch({}), since_days=None)
+    (threat,) = everything.threats
+    assert (threat.field_decks, threat.decks_with_list) == (2, 5)
+    only_big = threat_analysis(snapshot, ["X"], cache_dir=tmp_path, fetch=pod_fetch({}), since_days=None, min_players=3)
+    (threat,) = only_big.threats
+    assert (threat.field_decks, threat.decks_with_list) == (1, 3)
+    assert threat.meta_share == pytest.approx(1 / 3)
+
+
+def test_features_with_the_same_deck_count_list_the_one_with_more_combos_first(tmp_path):
+    snapshot = snapshot_of(tmp_path, deck("d1", ["A", "B"]), deck("d2", ["A"]))
+    fetch = pod_fetch(
+        {
+            frozenset({"Solo Commander"}): [
+                variant("1", ["A"], produces=["Alpha"]),
+                variant("2", ["A"], produces=["Zeta"]),
+                variant("3", ["B"], produces=["Zeta"]),
+            ]
+        }
+    )
+    (threat,) = threat_analysis(snapshot, ["Solo Commander"], cache_dir=tmp_path, fetch=fetch).threats
+    assert win_list(threat) == [("Zeta", 2, 2), ("Alpha", 1, 2)]
