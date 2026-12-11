@@ -147,12 +147,16 @@ def test_an_empty_field_gives_its_reason_and_no_rows(deck, saved_report):
     result = deck_combos(empty, deck, saved_report)
     assert result.reason == NO_DECKS
     assert result.included == () and result.one_missing == () and result.two_missing == ()
+    assert result.more_missing is None and result.templates_only is None
 
 
-def test_a_missing_deck_report_gives_its_reason_and_no_rows(field, deck):
+def test_a_missing_deck_report_gives_its_reason_and_unknown_counts(field, deck):
     result = deck_combos(field, deck, None, "Commander Spellbook could not load combos")
     assert result.reason == "Commander Spellbook could not load combos"
     assert result.included == () and result.retrieved_at is None
+    data = deck_combos_dict(result)
+    assert data["counts"] is None and data["included"] is None and data["one_missing"] is None
+    assert data["reason"] == "Commander Spellbook could not load combos"
 
 
 def test_the_lines_state_the_relation_and_print_each_group_with_its_missing_card(saved):

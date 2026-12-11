@@ -70,15 +70,15 @@ class DeckCombos:
     included: tuple[DeckCombo, ...]
     one_missing: tuple[DeckCombo, ...]
     two_missing: tuple[DeckCombo, ...]
-    more_missing: int  # almost-included combos missing three or more named cards: counted, not listed
-    templates_only: int  # almost-included combos whose named cards the deck holds: only templates are missing
+    more_missing: int | None  # almost-included combos missing three or more named cards: counted, not listed; None unknown
+    templates_only: int | None  # almost-included combos whose named cards the deck holds: only templates missing; None unknown
     reason: str | None  # why there are no combo figures; None when the deck's report is in
     retrieved_at: str | None
     source: str = SOURCE
 
 
 def load_deck_combos(
-    deck: Deck, cache_dir: Path, fetch: Fetcher = default_fetch, refresh: bool = False
+    deck: Deck, cache_dir: Path, fetch: Fetcher, refresh: bool
 ) -> tuple[ComboReport | None, str | None]:
     """The deck's own Spellbook report from the cached request, or None with the reason it failed."""
     try:
@@ -88,7 +88,7 @@ def load_deck_combos(
 
 
 def _empty(field: CommanderField, reason: str, retrieved_at: str | None) -> DeckCombos:
-    return DeckCombos(field.commanders, len(field.entries), (), (), (), 0, 0, reason, retrieved_at)
+    return DeckCombos(field.commanders, len(field.entries), (), (), (), None, None, reason, retrieved_at)
 
 
 def _held(deck: Deck) -> frozenset[str]:
@@ -137,7 +137,7 @@ def deck_combos(
     statuses = _statuses(field_combo_stats(field, union))
     held = _held(deck)
     near = [(combo, _missing_names(combo, held, field.commanders)) for combo in combos.almost_included]
-    listed = {name for _, names in near if 0 < len(names) <= TWO_CARDS for name in names}
+    listed = {name for _, names in near if len(names) <= TWO_CARDS for name in names}
     cards = card_stats(field, listed - BASIC_LANDS)
     included = tuple(_deck_combo(combo, statuses, (), cards) for combo in combos.included)
     one: list[DeckCombo] = []
@@ -233,8 +233,19 @@ def _combo_dict(item: DeckCombo) -> dict:
 def deck_combos_dict(result: DeckCombos | None) -> dict | None:
     if result is None:
         return None
+    if result.reason is not None:  # no figures at all: every count and list is unknown, not zero
+        return {
+            "reason": result.reason,
+            "source": result.source,
+            "retrieved_at": result.retrieved_at,
+            "field_decks": result.field_decks,
+            "counts": None,
+            "included": None,
+            "one_missing": None,
+            "two_missing": None,
+        }
     return {
-        "reason": result.reason,
+        "reason": None,
         "source": result.source,
         "retrieved_at": result.retrieved_at,
         "field_decks": result.field_decks,
