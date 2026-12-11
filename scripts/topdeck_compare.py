@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
 from cedh_brain.commanders import commander_identity, commander_label
 from cedh_brain.config import snapshot_path
+from cedh_brain.field.presentation import day_text
 from cedh_brain.fieldstats import (
     commander_entries,
     conversion_rate,
@@ -34,10 +34,6 @@ def _points(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}%"
 
 
-def _day(seconds: int) -> str:
-    return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%d")
-
-
 def _print_gap(gap: dict | None) -> None:
     if gap is None:
         print("selection gap: none (no covered entries in a tournament with a known cut, exact)")
@@ -62,7 +58,7 @@ def _print_header(snapshot: Snapshot) -> None:
         print("snapshot: no tournaments")
         return
     print(
-        f"snapshot: {tournaments} tournaments, from {_day(window[0])} to {_day(window[1])} "
+        f"snapshot: {tournaments} tournaments, from {day_text(window[0])} to {day_text(window[1])} "
         f"({tournaments} tournaments, exact)"
     )
 
