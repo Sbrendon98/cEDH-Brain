@@ -23,7 +23,7 @@ from cedh_brain.field.composition import FieldComposition, Spread, field_composi
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
 from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
-from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT, WORDING, day_text, round_value
+from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT, WORDING, day_text, round_value, window_line
 from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, points, rate_deck, rules_text
 from cedh_brain.field.safeguards import FamilyResult
 from cedh_brain.importers.load import load_deck
@@ -69,7 +69,7 @@ class RatingReport:
         if self.field.snapshot_span is not None:
             start, end = self.field.snapshot_span
             days = "all time" if self.since_days is None else f"{self.since_days} days"
-            lines.append(f"window: {day_text(start)} to {day_text(end)} ({days}{self._players_text()}, exact)")
+            lines.append(window_line(start, end, f"{days}{self._players_text()}"))
         if not self.field:
             period = "over all time" if self.since_days is None else f"in the last {self.since_days} days"
             lines.append(f"no field data for {self.commander} {period}{self._players_text()} (0 decks)")
