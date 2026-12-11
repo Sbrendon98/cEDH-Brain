@@ -17,3 +17,8 @@ def day_text(seconds: int | None) -> str | None:
 def round_value(value: float | None) -> float | None:
     """Four significant figures; None stays a JSON null."""
     return None if value is None else float(f"{value:.4g}")
+
+
+def window_line(start: int, end: int, detail: str) -> str:
+    """The window of the snapshot the field reads, as both field reports print it; detail is the window and its filters."""
+    return f"window: {day_text(start)} to {day_text(end)} ({detail}, exact)"

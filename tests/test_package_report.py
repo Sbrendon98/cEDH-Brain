@@ -116,7 +116,7 @@ def test_a_commander_with_no_decks_prints_n_a_for_the_share_and_the_figures(pair
     report = report_of(pairs, commanders={"Kinnan, Bonder Prodigy"}, include=[OTAWARA])
     assert "matching decks: 0 of 0 in the field (counted)" in section(report, "Package")
     assert "share of the field's decks: n/a (the field has no decks)" in section(report, "Package")
-    assert "win rate, field average (includes the matching decks): n/a (no decks on this side)" in section(
+    assert "win rate, field average (includes the matching decks): n/a (no decks in the field)" in section(
         report, "Matching versus the rest"
     )
 
