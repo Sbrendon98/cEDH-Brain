@@ -46,6 +46,13 @@ class UnknownDeck(DeckStoreError):
         self.deck_id = deck_id
 
 
+class UnknownVersion(DeckStoreError):
+    def __init__(self, deck_id: str, version: int):
+        super().__init__(f"deck {deck_id} has no version {version}")
+        self.deck_id = deck_id
+        self.version = version
+
+
 class DamagedVersion(DeckStoreError):
     def __init__(self, file: str, reason: str):
         super().__init__(f"version file {file} is damaged and was skipped: {reason}")
@@ -272,7 +279,7 @@ class DeckStore:
                 raise DeckStoreError(f"deck {deck_id} has no version files")
             version = numbers[-1]
         elif version not in numbers:
-            raise DeckStoreError(f"deck {deck_id} has no version {version}")
+            raise UnknownVersion(deck_id, version)
         return self._read_version(deck_id, version)
 
     def history(self, deck_id: str) -> DeckHistory:

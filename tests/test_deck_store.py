@@ -17,6 +17,7 @@ from cedh_brain.store.decks import (
     DeleteNotConfirmed,
     StaleBaseVersion,
     UnknownDeck,
+    UnknownVersion,
 )
 
 KINNAN = Path(__file__).parent / "fixtures" / "spellbook" / "kinnan-decklist.txt"
@@ -299,8 +300,9 @@ def test_an_unknown_or_malformed_id_is_an_unknown_deck(store):
 
 def test_an_unknown_version_number_is_refused(store):
     version = store.create("Kinnan", kinnan())
-    with pytest.raises(DeckStoreError, match="version 7"):
+    with pytest.raises(UnknownVersion, match="version 7") as refused:
         store.load(version.deck_id, 7)
+    assert isinstance(refused.value, DeckStoreError)
 
 
 def test_a_damaged_version_is_named_and_skipped_in_listings(store):
