@@ -234,6 +234,47 @@ class RatingReport:
         return _to_dict(self)
 
 
+RATING_WORDS = ("Strong", "Average", "Sub-optimal")
+DECK_RATING_RULE = (
+    "derived from the deck's per-card ratings: the word most rated cards hold; a tie goes to the more cautious "
+    "word. Not a composite score: every card's rating stands on its own sample."
+)
+NO_RATED_CARDS = "no card in the deck has enough field data to be rated"
+
+
+def deck_rating_summary(ratings: dict[str, str]) -> dict:
+    """The dashboard's deck rating: the share of the deck's rated cards holding each rating word.
+
+    The word is the one most rated cards hold, ties to the more cautious word; cards with no rating (Not enough
+    data) are counted but never change the word. With no rated card the rating is None with the reason, never 0.
+    """
+    counts = {word: 0 for word in RATING_WORDS}
+    for word in ratings.values():
+        if word in counts:
+            counts[word] += 1
+    rated = sum(counts.values())
+    if not rated:
+        return {
+            "rating": None,
+            "reason": NO_RATED_CARDS,
+            "shares": {word: None for word in RATING_WORDS},
+            "rated": 0,
+            "rated_of": len(ratings),
+            "rule": DECK_RATING_RULE,
+            "basis": "counted",
+        }
+    word = max(RATING_WORDS, key=lambda name: (counts[name], RATING_WORDS.index(name)))
+    return {
+        "rating": word,
+        "reason": None,
+        "shares": {name: round(count / rated, 4) for name, count in counts.items()},
+        "rated": rated,
+        "rated_of": len(ratings),
+        "rule": DECK_RATING_RULE,
+        "basis": "counted",
+    }
+
+
 def _pair_rows(result: FamilyResult) -> dict[str, tuple]:
     """The reported row per pair label: confirmation when present (the finding's own half), else discovery."""
     found: dict[str, tuple] = {}
@@ -531,6 +572,8 @@ def _to_dict(report: RatingReport) -> dict:
             {"kind": item.kind, "card": item.card, "detail": item.detail} for item in report.warnings
         ],
         "ratings": [rating_row_dict(stat) for stat in report.stats.values()],
+        "deck_rating": deck_rating_summary({name: stat.rating for name, stat in report.stats.items()}),
+        "cards_analysed": {"analysed": len(report.stats), "total": len(report.deck_cards), "basis": "counted"},
         "insights": {
             "high_performers": [_insight_dict(item) for item in groups.high_performers],
             "hidden_gems": [_insight_dict(item) for item in groups.hidden_gems],
