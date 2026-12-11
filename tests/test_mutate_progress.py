@@ -269,7 +269,7 @@ def test_bar_labels_the_percentage_as_selected_sites():
     assert "selected sites" not in mp.render(0, None, 0, 0, 0)
 
 
-def test_default_mutator_walks_up_to_the_nearest_runnable_tool(tmp_path):
+def test_default_mutator_chooses_the_nearest_tool_that_probes_ok(tmp_path):
     main = tmp_path / "main"
     tool = main / ".tools" / "mutator" / "mutator"
     tool.parent.mkdir(parents=True)
@@ -277,21 +277,51 @@ def test_default_mutator_walks_up_to_the_nearest_runnable_tool(tmp_path):
     tool.chmod(0o755)
     worktree = main / ".worktrees" / "w"
     worktree.mkdir(parents=True)
-    assert mp.default_mutator(worktree) == str(tool)
+    assert mp.default_mutator(worktree, probe=lambda path: True) == str(tool)
 
 
-def test_default_mutator_skips_a_tool_that_is_not_runnable(tmp_path):
+def test_default_mutator_skips_a_tool_whose_probe_fails(tmp_path):
     main = tmp_path / "main"
     broken = main / ".worktrees" / "w" / ".tools" / "mutator" / "mutator"
     broken.parent.mkdir(parents=True)
     broken.write_text("#!/bin/sh\n")
-    broken.chmod(0o644)  # present but not runnable
+    broken.chmod(0o755)
     fixed = main / ".tools" / "mutator" / "mutator"
     fixed.parent.mkdir(parents=True)
     fixed.write_text("#!/bin/sh\n")
     fixed.chmod(0o755)
-    assert mp.default_mutator(main / ".worktrees" / "w") == str(fixed)
+    picked = []
+
+    def probe(path):
+        picked.append(path)
+        return path == str(fixed)
+
+    assert mp.default_mutator(main / ".worktrees" / "w", probe=probe) == str(fixed)
+    assert picked[0] == str(broken)
 
 
-def test_default_mutator_without_any_tool_returns_the_local_path(tmp_path):
-    assert mp.default_mutator(tmp_path / " nowhere ") == str(tmp_path / " nowhere " / ".tools" / "mutator" / "mutator")
+def test_default_mutator_returns_none_when_no_tool_probes_ok(tmp_path):
+    assert mp.default_mutator(tmp_path, probe=lambda path: False) is None
+
+
+def test_main_exits_two_with_a_message_when_no_tool_probes_ok():
+    out: list[str] = []
+    code = mp.main(["src/a.py"], probe=lambda path: False, out=out.append)
+    assert code == 2
+    assert any("docs/recon/2026-12-11-mutator-tool-setup.md" in line for line in out)
+
+
+def test_main_probes_only_until_a_tool_passes():
+    probes: list[str] = []
+
+    def probe(path):
+        probes.append(path)
+        return len(probes) == 2
+
+    code = mp.main(
+        ["src/a.py"],
+        probe=probe,
+        spawn=lambda cmd, on_stdout, on_stderr: 0,
+        out=lambda line: None,
+    )
+    assert code == 0 and len(probes) == 2
