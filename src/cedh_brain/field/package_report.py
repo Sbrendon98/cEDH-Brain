@@ -23,8 +23,8 @@ from cedh_brain.field.trend import PackageTrend, Rate, TrendSlice, package_trend
 from cedh_brain.snapshot import Snapshot
 
 
-def _count(count: float, word: str) -> str:
-    return f"{count:g} {word}" if count == 1 else f"{count:g} {word}s"
+def _count(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
 def _players(count: int) -> str:
