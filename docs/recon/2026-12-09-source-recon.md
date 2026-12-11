@@ -360,65 +360,111 @@ Play rates agree within 0.2 points. Win-rate deltas near 0 for the 97% combos ag
 The owner's Archidekt Kinnan deck, `deck_ratings.py`: 38 s with one added cached Spellbook request (23 combos in the deck, 3 one card away). Deck-versus-deck was exercised by tests with fakes only; no live Spellbook run was made for it.
 Gates: crapper worst CC 9, dryer none, every mutant killed on each new or changed file by its implementer.
 
-## Plan 6b lab results (in progress, status 2026-12-11)
+## Plan 6b lab results
 
-Run once with scripts/lab_calibrate.py --profile (300 fields per scenario, seeds 1-300, 400 decks per field,
-CEDH_BRAIN_DATA=.../data), in 8m9s. Every table below is reproducible from the script; the few-player and power
-tables are re-run after the pending calibrate additions (skill-spread-0 variant, population-size power) and their
-numbers refreshed here. Findings are decisions for the owner, not changes made here.
+Full calibration run on master, 2026-12-11: `scripts/lab_calibrate.py`, default mode — 300 simulated fields per
+scenario (seeds 1-300), 900 card runs per coverage/ratings scenario, pair-power cells capped at 150 runs; local
+simulation, no network; runtime 3m18s. Every table below is printed by the script and reproducible from it.
 
-### Simulator defaults against the real Kinnan 180-day field (profile table)
-decks 3,458 / 3,458; players 1,546 / 1,543; decks of the top player 31 / 32; single-deck players 867 / 812;
-games per deck 10th/median/90th 3 / 5 / 6 (real) and 3 / 5 / 6 (simulated). The defaults are in range.
+### Interval coverage (matching versus the rest, 95% Wilson interval)
 
-### Interval coverage (matching versus the rest, 900 card runs per scenario)
-- no clustering (400 players): 95.7% [94.1, 96.8], mean width 8.0 points
-- strong clustering (100 players, skill spread 0.08): 99.0% [98.1, 99.5], width 11.3
-- 30 players: 99.4%, width 13.7; 10 players: 99.0%, width 17.2
-- 5 players: 98.2% [97.0, 98.9], width 18.0 (111 of 900 card runs not scored: a side under 5 players prints no interval)
-- 20 players, no skill spread: 91.1% [89.1, 92.8], width 7.6
-No scenario is below 90%, so none meets the finding rule. Noted, not a finding: the no-skill 20-player scenario sits
-below the nominal 95% while every clustered-with-skill scenario covers above 95%; the clustered variance appears
-conservative when player skill correlates a player's decks and slightly optimistic at ~20 clusters without skill.
+| scenario | players | scored | covered | coverage | 95% low | 95% high | mean width (points) |
+|---|---|---|---|---|---|---|---|
+| no clustering | 400 | 900 | 861 | 0.957 | 0.941 | 0.968 | 7.985 |
+| strong clustering | 100 | 900 | 891 | 0.990 | 0.981 | 0.995 | 11.327 |
+| 30 players | 30 | 900 | 895 | 0.994 | 0.987 | 0.998 | 13.720 |
+| 10 players | 10 | 900 | 891 | 0.990 | 0.981 | 0.995 | 17.216 |
+| 5 players | 5 | 900 | 775 | 0.982 | 0.970 | 0.989 | 18.003 |
+| 20 players, no skill spread | 20 | 900 | 820 | 0.911 | 0.891 | 0.928 | 7.550 |
 
-### Shrinkage (root mean squared error against the truth, by decks with the card)
-- 30 to 99 decks: raw 2.47 points, shrunk 1.34 (helps)
-- 100 to 199 decks: raw 2.03, shrunk 2.19 (hurts)
-- 200 or more: raw 1.88, shrunk 1.16 (helps)
-The 100-199 bin carries the one card with a real +6 point effect: its raw error is +0.03 points, its shrunk error
--4.68 points. FINDING (owner decision): with a mostly-null card population the shrinkage pulls a real large effect
-4-5 points toward the field mean - it buys stability on the nulls with accuracy on standouts.
+Not scored: 111 of the 5-player card runs (a side under 5 players prints no interval, plan 5). Finding rule: any
+coverage under 90%. None of the six scenarios is under 90%; the closest is 20 players with no skill spread (0.911,
+below the nominal 95% while every clustered-with-skill scenario covers above it).
+
+### Shrinkage: root mean squared error against the truth, by decks with the card
+
+| decks with the card | card runs | RMSE raw (points) | RMSE shrunk (points) | shrunk closer |
+|---|---|---|---|---|
+| 30 to 99 | 816 | 2.471 | 1.343 | yes |
+| 100 to 199 | 1967 | 2.031 | 2.190 | no |
+| 200+ | 817 | 1.883 | 1.161 | yes |
+
+FINDING: at 100-199 decks the shrinkage hurts (RMSE 2.190 vs 2.031 raw). For the one real +6 point card in that bin
+the raw error is +0.029 points and the shrunk error -4.680: with a mostly-null card population the shrinkage pulls a
+real large effect about 4.7 points toward the field mean - it buys stability on the nulls with accuracy on standouts.
 
 ### False ratings (zero-effect cards rated Strong or Sub-optimal)
-2.2% (no clustering), 0.4% (strong clustering), 0.7% (30 players), 0.2% (10), 0.6% (5), 5.5% [4.8, 6.4] (20 players,
-no skill spread). All below the 10% finding line; the worst case is the 20-player no-skill scenario.
+
+| scenario | players | rated card runs | Strong | Sub-optimal | false share | 95% low | 95% high |
+|---|---|---|---|---|---|---|---|
+| no clustering | 400 | 3300 | 29 | 44 | 0.022 | 0.018 | 0.028 |
+| strong clustering | 100 | 3300 | 10 | 2 | 0.004 | 0.002 | 0.006 |
+| 30 players | 30 | 3300 | 0 | 22 | 0.007 | 0.004 | 0.010 |
+| 10 players | 10 | 3299 | 6 | 2 | 0.002 | 0.001 | 0.005 |
+| 5 players | 5 | 2863 | 10 | 8 | 0.006 | 0.004 | 0.010 |
+| 20 players, no skill spread | 20 | 3300 | 103 | 80 | 0.055 | 0.048 | 0.064 |
+
+Finding rule: any false-discovery rate over 10%. None is; the worst is the 20-player no-skill scenario at 5.5%.
 
 ### False associations (zero-effect card pairs through the BH + hold-out family)
-Confirmed per test at most 0.002 in every scenario; runs with at least one confirmed pair 0.3% to 1.0%. Below 10%:
-no finding.
 
-### Power (a card of +1, +2 or +3 points rated Strong)
-- no clustering: +3 points at 240 decks 16.0%, at 120 decks 15.3%; +2 at most 8.0%; +1 at most 3.7%
-- strong clustering: +3 at 240 decks 3.0%, everything else at most 1.3%
-Nothing reaches 80% up to +3 points at any size. FINDING (owner decision): plan 4's Strong rule almost never fires
-for 1-3 point effects in a field that also holds several comparable cards.
+| scenario | players | pair tests | confirmed | confirmed per test | runs with a confirmed pair | 95% low | 95% high |
+|---|---|---|---|---|---|---|---|
+| no clustering | 400 | 7301 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+| strong clustering | 100 | 7373 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+| 30 players | 30 | 7226 | 2 | 0.000 | 0.007 | 0.002 | 0.024 |
+| 10 players | 10 | 7281 | 3 | 0.000 | 0.010 | 0.003 | 0.029 |
+| 5 players | 5 | 7383 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+| 20 players, no skill spread | 20 | 7308 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
 
-### Few-player rule (coverage of the clustered interval by the players holding a card; skill spread 0.08)
-3 players: 97.7% [95.3, 98.9]; 4: 98.7%; 5: 99.7%; 8: 100%. No side is below 90%, so on this simulation the 5-player
-minimum of plan 5 is conservative rather than justified; the skill-spread-0 variant is pending and may tell a
-different story (the 20-player no-skill scenario above is the one that dipped).
+Confirmed per test is at most 0.001 and runs with a confirmed pair 0.3% to 1.0% everywhere: no finding.
 
-### Power against the number of other cards in the field (checked separately, to be added to the script)
-+3 points at 240 decks, no clustering: found in 15.3% of runs with 11 other cards, 0.0% with 100; +6 points: 57.3%
-with 11, 12.0% with 100. With many mostly-null cards the estimated between-card spread is 0, every card is pulled to
-the average, and a lone standout cannot be rated Strong. Consistent with the shrinkage rule as written, but it means
-rating power depends on the field's card population, not only on the card's own effect.
+### Power of the Strong rule (+1, +2 or +3 point card in a field of 11 zero-effect cards)
 
-- Committed on plan-6b-lab: 039bbb4 task 1 simulator (crapper worst CC 8, dryer clean, mutator 93/93 killed); 249f8c2 task 3 charts (crapper worst CC 9, dryer clean); c74e8cd task 4 chart demo; 1f19496 task 2 calibrate module + script + tests (suite green; mutator needs a rerun: the power table gained a second scenario after its 98/98 run).
-- In progress: chart mutators (.metrics/runmut.sh; ticks has 3 survivors at ticks.py:19,41 to fix; svg and data running); then calibrate mutator rerun.
-- Planned before the final calibration run: a skill-spread-0 variant in the few-player table, and a population-size power table (with 11 other cards a +3 effect at 240 decks is found 15% of runs, with 100 other cards 0%: in a large all-null field the estimated spread is 0, so a lone effect is pulled to the average). Both change calibrate.py, so both need mutator reruns.
-- The full calibration ran once (8m9s): lowest interval coverage 0.911 (20 players, no skill spread, below nominal but above the 90% finding line); shrinkage hurts at 100-199 decks (RMSE 2.19 vs 2.03 points) because a real +6 card is pulled ~4.7 points toward the mean; rating false discovery 0.4%-5.5% by scenario; card-pair false confirmations 0.3%-1.0% of runs; power at +3 points/240 decks 16% without clustering, 3% with strong clustering. The output file was lost in a restart, so the run is repeated after the code settles and the final numbers land here.
-- Merge order agreed with the owner: tasks 1-3 to master when green and gated, then calibration and these notes as a follow-up merge.
+| scenario | decks with the card | found at +1 | found at +2 | found at +3 |
+|---|---|---|---|---|
+| no clustering (400 players) | 30 | 0.003 | 0.010 | 0.010 |
+| no clustering (400 players) | 60 | 0.007 | 0.013 | 0.040 |
+| no clustering (400 players) | 120 | 0.037 | 0.063 | 0.153 |
+| no clustering (400 players) | 240 | 0.020 | 0.080 | 0.160 |
+| strong clustering (100 players) | 30 | 0.000 | 0.000 | 0.003 |
+| strong clustering (100 players) | 60 | 0.003 | 0.007 | 0.013 |
+| strong clustering (100 players) | 120 | 0.007 | 0.013 | 0.033 |
+| strong clustering (100 players) | 240 | 0.003 | 0.003 | 0.030 |
+
+At 20 decks the power is 0.000 in both scenarios. FINDING: the Strong rule never reaches 80% power - the best cell is
+16.0% (+3 points, 240 decks, no clustering) and 3.0% with strong clustering. Plan 4's Strong rule almost never fires
+for 1-3 point effects.
+
+### Power against the number of other cards in the field (240 decks, cells capped at 150 runs)
+
+| scenario | other cards | found at +3 | found at +6 |
+|---|---|---|---|
+| no clustering | 11 | 0.153 | 0.607 |
+| no clustering | 100 | 0.000 | 0.100 |
+| strong clustering | 11 | 0.020 | 0.213 |
+| strong clustering | 100 | 0.000 | 0.000 |
+
+FINDING: with many mostly-null cards the estimated between-card spread is 0, every card is pulled to the average, and
+a lone standout is never rated Strong: rating power depends on the field's card population, not only on the card's own
+effect.
+
+### Few-player rule (clustered interval without the 5-player minimum, 300 card runs per row)
+
+| players holding the card | skill spread | scored | covered | coverage | 95% low | 95% high |
+|---|---|---|---|---|---|---|
+| 3 | 0.080 | 300 | 293 | 0.977 | 0.953 | 0.989 |
+| 4 | 0.080 | 300 | 296 | 0.987 | 0.966 | 0.995 |
+| 5 | 0.080 | 300 | 299 | 0.997 | 0.981 | 0.999 |
+| 8 | 0.080 | 300 | 300 | 1.000 | 0.987 | 1.000 |
+| 3 | 0.000 | 300 | 267 | 0.890 | 0.850 | 0.921 |
+| 4 | 0.000 | 300 | 275 | 0.917 | 0.880 | 0.943 |
+| 5 | 0.000 | 300 | 274 | 0.913 | 0.876 | 0.940 |
+| 8 | 0.000 | 300 | 282 | 0.940 | 0.907 | 0.962 |
+
+FINDING: with skill spread 0.080 nothing is under 90%, so plan 5's 5-player minimum is conservative there. With no
+skill spread the 3-player coverage is 0.890 - under the 90% finding line - and 4 and 5 players sit near 0.91-0.92:
+the 5-player minimum is justified in the no-spread case.
 
 ## Plan 7 live run (2026-12-11)
 
