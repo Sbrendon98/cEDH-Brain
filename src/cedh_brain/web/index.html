@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="cedh brain: local competitive Commander deck statistics">
+<title>cEDH brain</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<a class="skip" href="#app">Skip to the content</a>
+<header class="top">
+  <div class="brand"><a href="#/">cEDH brain</a></div>
+  <nav aria-label="Screens" id="nav">
+    <a href="#/" data-screen="load">Decks</a>
+    <a href="#/package" data-screen="package">Package</a>
+    <a href="#/threat" data-screen="threat">Threats</a>
+    <a href="#/compare" data-screen="compare">Compare</a>
+  </nav>
+</header>
+<section class="bar" id="bar" aria-label="What the numbers are based on" aria-live="polite"></section>
+<main id="app" tabindex="-1"><p>Loading…</p></main>
+<aside id="panel" class="panel" aria-label="Card details" hidden></aside>
+<footer id="credits"><p>Data provided by TopDeck.gg. Card data from Scryfall. Combos from Commander Spellbook. Everything on this page is computed on this computer; "associated with" never means "caused by".</p></footer>
+<script src="/static/charts.js"></script>
+<script src="/static/ui.js"></script>
+<script src="/static/deck.js"></script>
+<script src="/static/work.js"></script>
+<script src="/static/analyses.js"></script>
+</body>
+</html>

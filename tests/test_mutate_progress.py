@@ -267,3 +267,135 @@ def test_exit_code_no_files_is_two():
 def test_bar_labels_the_percentage_as_selected_sites():
     assert "42% of 40 selected sites" in mp.render(17, 40, 16, 1, 0)
     assert "selected sites" not in mp.render(0, None, 0, 0, 0)
+
+
+def test_flags_with_values_stay_one_passthrough_item():
+    """--test-command's value must reach the mutator as one item, with the file still the file."""
+    argv = [
+        "--mutator", "MUT", "--no-coverage", "--mutate-all",
+        "--test-command", "pytest -x tests/test_a.py", "src/x.py",
+    ]
+    mutator, files, passthrough = mp.split_argv(argv)
+    assert mutator == "MUT"
+    assert files == ["src/x.py"]
+    assert passthrough == ["--no-coverage", "--mutate-all", "--test-command", "pytest -x tests/test_a.py"]
+
+
+def test_a_value_flag_at_the_end_and_files_after_flags():
+    mutator, files, passthrough = mp.split_argv(["src/a.py", "--timeout-factor", "12", "--verbose"])
+    assert mutator == mp.DEFAULT_MUTATOR
+    assert files == ["src/a.py"]
+    assert passthrough == ["--timeout-factor", "12", "--verbose"]
+
+def test_default_mutator_chooses_the_nearest_tool_that_probes_ok(tmp_path):
+    main = tmp_path / "main"
+    tool = main / ".tools" / "mutator" / "mutator"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    worktree = main / ".worktrees" / "w"
+    worktree.mkdir(parents=True)
+    assert mp.default_mutator(worktree, probe=lambda path: True, root_resolver=lambda p: main) == str(tool)
+
+
+def test_default_mutator_skips_a_tool_whose_probe_fails(tmp_path):
+    main = tmp_path / "main"
+    broken = main / ".worktrees" / "w" / ".tools" / "mutator" / "mutator"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("#!/bin/sh\n")
+    broken.chmod(0o755)
+    fixed = main / ".tools" / "mutator" / "mutator"
+    fixed.parent.mkdir(parents=True)
+    fixed.write_text("#!/bin/sh\n")
+    fixed.chmod(0o755)
+    picked = []
+
+    def probe(path):
+        picked.append(path)
+        return path == str(fixed)
+
+    assert mp.default_mutator(main / ".worktrees" / "w", probe=probe, root_resolver=lambda p: main) == str(fixed)
+    assert picked[0] == str(broken)
+
+
+def test_default_mutator_returns_none_when_no_tool_probes_ok(tmp_path):
+    assert mp.default_mutator(tmp_path, probe=lambda path: False) is None
+
+
+def test_main_exits_two_with_a_message_when_no_tool_probes_ok():
+    out: list[str] = []
+    code = mp.main(["src/a.py"], probe=lambda path: False, out=out.append)
+    assert code == 2
+    assert any("docs/recon/2026-12-11-mutator-tool-setup.md" in line for line in out)
+
+
+def test_main_runs_after_a_probe_passes():
+    probes: list[str] = []
+
+    def probe(path):
+        probes.append(path)
+        return True
+
+    code = mp.main(
+        ["src/a.py"],
+        probe=probe,
+        spawn=lambda cmd, on_stdout, on_stderr: 0,
+        out=lambda line: None,
+    )
+    assert code == 0 and len(probes) == 1
+
+
+def test_default_mutator_reaches_the_main_root_through_a_worktree(tmp_path):
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    worktree = main / ".worktrees" / "w"
+    (worktree / ".git").parent.mkdir(parents=True)
+    (worktree / ".git").write_text("gitdir: elsewhere\n")
+    broken = worktree / ".tools" / "mutator" / "mutator"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("#!/bin/sh\n")
+    broken.chmod(0o755)
+    fixed = main / ".tools" / "mutator" / "mutator"
+    fixed.parent.mkdir(parents=True)
+    fixed.write_text("#!/bin/sh\n")
+    fixed.chmod(0o755)
+    picked = []
+
+    def probe(path):
+        picked.append(path)
+        return path == str(fixed)
+
+    assert mp.default_mutator(worktree, probe=probe) == str(fixed)
+    assert picked[0] == str(broken)
+
+
+def test_default_mutator_picks_the_main_roots_working_copy(tmp_path):
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    tool = main / ".tools" / "mutator" / "mutator"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    assert mp.default_mutator(main, probe=lambda path: True) == str(tool)
+
+
+def test_default_mutator_returns_none_when_no_copy_passes(tmp_path):
+    start = tmp_path / "somewhere"
+    start.mkdir(parents=True)
+    assert mp.default_mutator(start, probe=lambda path: False) is None
+
+
+def test_default_mutator_never_picks_a_stray_tool_above_the_main_root(tmp_path):
+    stray = tmp_path / ".tools" / "mutator" / "mutator"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("#!/bin/sh\n")
+    stray.chmod(0o755)
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    assert mp.default_mutator(main, probe=lambda path: True) is None
+
+
+def test_main_root_falls_back_to_the_start_directory(tmp_path):
+    start = tmp_path / "somewhere"
+    start.mkdir(parents=True)
+    assert mp.main_root(start) == start

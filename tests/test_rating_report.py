@@ -482,3 +482,24 @@ def test_a_thirty_deck_field_still_runs_the_association_families(tmp_paths):
     snapshot = Snapshot(Path("unused.jsonl.gz"), [Tournament("t1", "thirty", NOW, 0, standings, frozenset(), True)])
     report = rating_report(RATED_TEXT, snapshot, small_store(), tmp_paths / "combos", combo_fetch)
     assert report.pairs is not None and report.builds
+
+
+def test_a_rating_report_does_not_refresh_a_warm_combo_cache(tmp_paths):
+    import json as json_module
+    from cedh_brain.combos import find_combos
+    from cedh_brain.field.rating_report import rating_report_of
+    from cedh_brain.importers.text import parse_decklist
+
+    small_requests = []
+
+    def counting_fetch(url, headers, body=None):
+        if len(json_module.loads(body)["main"]) > POOL_SIZE:
+            return COMBOS.read_bytes()  # the pool's own request is allowed
+        small_requests.append(url)
+        return DECK_COMBOS.read_bytes()
+
+    deck = parse_decklist(RATED_TEXT)
+    find_combos(deck, tmp_paths / "combos", combo_fetch, refresh=True)
+    report = rating_report_of(deck, Snapshot(SAMPLE), small_store(), tmp_paths / "combos", counting_fetch)
+    assert report.combos is not None
+    assert small_requests == [], "the deck's own combos come from the cache, not the network"

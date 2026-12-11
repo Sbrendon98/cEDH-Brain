@@ -576,3 +576,17 @@ def test_a_commander_only_list_prints_no_hand_chances(tmp_path):
     assert not any("0.0%" in line for line in lines)
     data = report.to_dict()["hands"]
     assert data["keepable"] is None and data["distribution"] is None and data["four_or_more"] is None
+
+
+def test_a_report_does_not_refresh_a_warm_combo_cache(tmp_path):
+    from cedh_brain.combos import find_combos
+    from cedh_brain.deckstats.report import deck_report_of
+    from cedh_brain.importers.text import parse_decklist
+
+    def no_fetch(*args, **kwargs):
+        raise AssertionError("no network expected: the combo cache is warm")
+
+    deck = parse_decklist(TEXT)
+    find_combos(deck, tmp_path / "combos", Fetcher(), refresh=True)
+    report = deck_report_of(deck, small_store(), tmp_path / "combos", no_fetch)
+    assert report.combos is not None and report.combos.included
