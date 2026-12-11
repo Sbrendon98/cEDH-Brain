@@ -341,3 +341,21 @@ Real snapshot (13,801 tournaments), `scripts/package_analysis.py`. cedh.io figur
 Interval rule found by this run: with 1 or 2 players on a side the clustered interval was degenerate (Najeela: 2 players, -18.0 points, interval -20.3 to -15.8). A difference and an interval now print only when each side has at least 5 players with a known result.
 
 Gates on the branch: crapper worst CC 9, dryer none, every mutant killed on each new or changed file.
+
+## Plan 6 live checks (2026-12-11)
+
+`scripts/threat_analysis.py` on the pod of the saved cedh.io threat page (Kraum / Tymna, Kinnan, Thrasios / Yoshimaru, Tayam), 180 days, one cached Commander Spellbook request per commander, 21 s with warm caches for three of them.
+
+| Kraum / Tymna combo | Ours (field 3,630 decks) | cedh.io (saved page, 6 months) |
+|---|---|---|
+| Underworld Breach + Lotus Petal + Brain Freeze | 99.7% | 99.8% |
+| Underworld Breach + Lion's Eye Diamond + Brain Freeze | 99.6% | 99.7% |
+| Tainted Pact + Thassa's Oracle | 96.9% | 97.0% |
+| Demonic Consultation + Thassa's Oracle | 95.3% | 95.5% |
+| Underworld Breach + Lion's Eye Diamond + Wheel of Fortune | 40.8% | 40.8% |
+| Smothering Tithe + Underworld Breach + Wheel of Fortune | 40.4% | 40.3% |
+
+Play rates agree within 0.2 points. Win-rate deltas near 0 for the 97% combos agree with theirs (ours +0.34 and -0.00, theirs +0.00 and -0.02). Their numbers are deltas against the commander average and ours are matching versus the rest, so the Wheel of Fortune combos read -3.4 against their -2.0; the two readings are both printed.
+
+The owner's Archidekt Kinnan deck, `deck_ratings.py`: 38 s with one added cached Spellbook request (23 combos in the deck, 3 one card away). Deck-versus-deck was exercised by tests with fakes only; no live Spellbook run was made for it.
+Gates: crapper worst CC 9, dryer none, every mutant killed on each new or changed file by its implementer.
