@@ -49,6 +49,9 @@ def _charts() -> dict[str, dict]:
             ],
             title="Composition",
         ),
+        "negative": bar_chart(
+            [{"label": "Down", "value": -0.3, "low": -0.4, "high": -0.1, "sample": 40}], title="Negative", unit="points"
+        ),
         "empty": bar_chart([], title="Nothing"),
     }
 
@@ -81,6 +84,7 @@ def test_a_forest_row_without_an_interval_gets_no_whisker():
     rows = [
         {"label": "A", "value": 0.02, "low": None, "high": None, "reason": "fewer than 5 players"},
         {"label": "B", "value": -0.01, "low": -0.02, "high": 0.0},
+        {"label": "C", "value": 0.03, "low": 0.01, "high": None},  # a half interval is no interval
     ]
     root = ET.fromstring(to_svg(forest(rows, title="Differences")))
     whiskers = [element for element in root.iter() if _tag(element) == "line" and element.get("stroke-width") == "1.5"]
