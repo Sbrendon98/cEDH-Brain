@@ -403,3 +403,22 @@ Problems found by the live run and what was done:
    (`artifact-kinnan-1`, `artifact-kinnan-2`) and their suggestion folders were deleted again. What remains is
    `artifact-kinnan-3` (four versions, three suggestions in their lifecycle states) and the "Pair sample"
    editable copy made from the comparison screen.
+
+## Plan 8 live checks (2026-12-11)
+
+The spec's end-to-end step 6, the same question through the chat route and the page route:
+
+- Deck: the saved deck `artifact-kinnan-3` (the owner's Archidekt Kinnan list, version 4), field window the default
+  180 days, no size filter. Page route: `GET /api/analysis/ratings?deck=artifact-kinnan-3` from
+  `scripts/serve.py --data <project data>` on 127.0.0.1. Chat route: the same deck's card list exported from the
+  page's deck detail (`/version/deck`), piped as pasted text to `scripts/deck_ratings.py --json`.
+- Result: every figure matches exactly — field (3458 decks, 1546 players, 15524 games), the window (2026-06-13 to
+  2026-12-10), all 98 card rating rows, warnings, the four insight groups, associations, composition against the
+  field and deck combos. The page and the chat read the same library objects, so the numbers are the same numbers.
+- Requests made: none to any site for this check. The page route answered from the workspace's analysis cache and the
+  snapshot on disk; the chat route read the same snapshot and the cached card and combo records (`data/cards`,
+  `data/combos`) with no request, because the deck was already analysed in the plan 7 live run.
+
+Earlier, while building, one planned live point was used to ground the saved rulings fixture: no — kept offline; see
+the note in `tests/fixtures/scryfall/kinnan-bonder-prodigy-rulings.json` (rulings text copied from the owner's saved
+Kinnan card database; Scryfall's date and source fields are not in that copy, so dates print "date not saved").
