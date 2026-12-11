@@ -55,7 +55,7 @@ def test_an_empty_deck_exits_one(tmp_path, capsys):
     assert "no cards found" in capsys.readouterr().err
 
 
-def test_a_normal_run_prints_the_four_sections_and_credits(tmp_path, capsys):
+def test_a_normal_run_prints_the_five_sections_and_credits(tmp_path, capsys):
     store_snapshot(tmp_path)
     path = deck_file(tmp_path, TEXT)
     assert script.main([str(path)]) == 0
@@ -63,6 +63,7 @@ def test_a_normal_run_prints_the_four_sections_and_credits(tmp_path, capsys):
     headers = [line for line in out.splitlines() if line.startswith("== ")]
     assert headers == [
         "== Field [exact] ==",
+        "== Composition against the field [counted] ==",
         "== Card ratings [estimate] ==",
         "== Insights [estimate] ==",
         "== Associations [estimate] ==",

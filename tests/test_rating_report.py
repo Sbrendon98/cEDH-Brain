@@ -52,16 +52,22 @@ def tmp_paths(tmp_path):
     return tmp_path
 
 
-def test_the_four_sections_come_in_order_with_their_bases(tmp_paths):
+def test_the_five_sections_come_in_order_with_their_bases(tmp_paths):
     report = report_of(tmp_path=tmp_paths)
     sections = report.sections()
-    assert [title for title, _, _ in sections] == ["Field", "Card ratings", "Insights", "Associations"]
-    assert [basis for _, basis, _ in sections] == ["exact", "estimate", "estimate", "estimate"]
+    assert [title for title, _, _ in sections] == [
+        "Field",
+        "Composition against the field",
+        "Card ratings",
+        "Insights",
+        "Associations",
+    ]
+    assert [basis for _, basis, _ in sections] == ["exact", "counted", "estimate", "estimate", "estimate"]
     field_lines = sections[0][2]
     assert any(line.startswith("commander: Kinnan, Bonder Prodigy") for line in field_lines)
     assert any(line.startswith("decks: 289 (exact)") for line in field_lines)
     assert any("window:" in line and "days" in line for line in field_lines)
-    ratings = "\n".join(sections[1][2])
+    ratings = "\n".join(sections[2][2])
     assert "top-cut " in ratings
 
 
@@ -114,8 +120,8 @@ def test_the_rule_texts_and_credits_are_shown(tmp_paths):
 def test_a_failed_combo_request_is_reported_and_the_rest_prints(tmp_paths):
     report = report_of(fetch=failing_fetch, tmp_path=tmp_paths)
     sections = report.sections()
-    assert len(sections) == 4
-    associations = "\n".join(sections[3][2])
+    assert len(sections) == 5
+    associations = "\n".join(sections[4][2])
     assert "Combos unavailable: " in associations and "card pairs:" in associations
     assert report.combos is None and report.combos_unavailable
     assert report.credits == (TOP_DECK_CREDIT, CARD_CREDIT)
@@ -173,7 +179,7 @@ def test_the_closest_build_is_measured_against_the_leader_not_the_defining_cards
 
 def test_pair_lines_quote_the_real_lift_with_cell_counts(tmp_paths):
     report = report_of(tmp_path=tmp_paths)
-    text = "\n".join(report.sections()[3][2])
+    text = "\n".join(report.sections()[4][2])
     rows = [row for row in report.pairs.details if row.half == "confirmation"] or report.pairs.details
     assert rows
     row = next(row for row in rows if f"{row.a} + {row.b}" in text)

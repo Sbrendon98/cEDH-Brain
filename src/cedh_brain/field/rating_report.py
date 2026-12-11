@@ -16,8 +16,10 @@ from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import UnexpectedComboResponse
 from cedh_brain.commanders import commander_label, commander_names
+from cedh_brain.deckstats.composition import composition
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.associations import Build, builds, card_pairs, combo_associations, staple_cards
+from cedh_brain.field.composition import FieldComposition, Spread, field_composition
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
 from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
@@ -53,6 +55,7 @@ class RatingReport:
     warnings: tuple
     combos_unavailable: str | None
     credits: tuple[str, ...]
+    against_field: FieldComposition | None = None
 
     # ---- text
 
@@ -197,9 +200,13 @@ class RatingReport:
             lines.append("  no build resembles this deck")
         return lines
 
+    def _composition_lines(self) -> list[str]:
+        return composition_lines(self.against_field, len(self.field))
+
     def sections(self) -> list[tuple[str, str, list[str]]]:
         return [
             ("Field", "exact", self._field_lines()),
+            ("Composition against the field", "counted", self._composition_lines()),
             ("Card ratings", "estimate", self._rating_lines()),
             ("Insights", "estimate", self._insight_lines()),
             ("Associations", "estimate", self._association_lines()),
@@ -234,6 +241,80 @@ def _cut_phrase(stat: CardStat) -> str:
     if delta.factor == 0:
         return f"top-cut difference not available ({delta.reason})"
     return f"top-cut {points(delta.shrunk)} points (likely {points(delta.low)} to {points(delta.high)})"
+
+
+def _value(value: float | None) -> str:
+    return "n/a" if value is None else f"{round(value, 2):g}"
+
+
+def _names_line(label: str, names: tuple[str, ...]) -> str:
+    if not names:
+        return f"{label}: none (counted)"
+    return f"{label}: {len(names)} (counted): {', '.join(names)}"
+
+
+def _no_position_reason(row: Spread, result: FieldComposition) -> str | None:
+    """Why a row has no position: None where it has one; the owner's unresolved cards blank every row."""
+    if row.position is not None:
+        return None
+    if result.own_missing:
+        return "own deck has unresolved cards"
+    if row.deck is None:
+        return "this deck has no value for this row"
+    return "fewer than two decks"
+
+
+def _row_line(row: Spread, result: FieldComposition) -> str:
+    reason = _no_position_reason(row, result)
+    position = f"position: {row.position} the middle half" if reason is None else f"position: n/a ({reason})"
+    return (
+        f"{row.label}: this deck {_value(row.deck)}, field mean {_value(row.mean)} over {row.decks} decks; "
+        f"middle half {_value(row.lower)} to {_value(row.upper)} (25th to 75th percentile); {position}"
+    )
+
+
+def composition_lines(result: FieldComposition | None, field_decks: int) -> list[str]:
+    """The section's lines: the rule and counts, the unresolved names, then each row or the reason none was compared."""
+    if result is None:
+        return [f"not enough data ({field_decks} decks)"]
+    lines = [
+        result.rule,
+        f"{result.compared} of {result.decks} decks compared (counted); {result.without_list} with no list (counted)",
+        _names_line("unresolved field cards", result.unresolved),
+        _names_line("own deck's unresolved cards", result.own_missing),
+    ]
+    if result.reason is not None:
+        return lines + [f"no comparison: {result.reason}"]
+    return lines + [_row_line(row, result) for row in result.rows]
+
+
+def _spread_dict(row: Spread, result: FieldComposition) -> dict:
+    return {
+        "label": row.label,
+        "deck": round_value(row.deck),
+        "mean": round_value(row.mean),
+        "lower": round_value(row.lower),
+        "upper": round_value(row.upper),
+        "decks": row.decks,
+        "position": row.position,
+        "position_reason": _no_position_reason(row, result),
+    }
+
+
+def _composition_dict(result: FieldComposition | None) -> dict | None:
+    if result is None:
+        return None
+    return {
+        "decks": result.decks,
+        "compared": result.compared,
+        "without_list": result.without_list,
+        "unresolved": list(result.unresolved),
+        "own_missing": list(result.own_missing),
+        "reason": result.reason,
+        "rule": result.rule,
+        "basis": result.basis,
+        "rows": [_spread_dict(row, result) for row in result.rows],
+    }
 
 
 def _rate(value, interval, sample: int, noun: str) -> str:
@@ -448,6 +529,7 @@ def _to_dict(report: RatingReport) -> dict:
             "closest_similarity": round_value(similarity),
         },
         "credits": list(report.credits),
+        "composition": _composition_dict(report.against_field),
     }
 
 
@@ -489,7 +571,8 @@ def rating_report(
         else:
             used_combos = True
             combos = combo_associations(field, combos_report)
-    resolve_deck(deck, store)  # every deck name looked up in one call, as plan 3 does
+    resolved = resolve_deck(deck, store)  # every deck name looked up in one call, as plan 3 does
+    composed = field_composition(field, composition(resolved), store.get_many) if len(field) >= NO_RATINGS else None
     warnings = tuple(legality_warnings(deck, store))
     credits = [TOP_DECK_CREDIT]
     if used_combos:
@@ -508,4 +591,5 @@ def rating_report(
         warnings=warnings,
         combos_unavailable=combos_unavailable,
         credits=tuple(credits),
+        against_field=composed,
     )
