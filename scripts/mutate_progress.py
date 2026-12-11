@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 from typing import Callable
 
 SCAN_LINE = re.compile(r"^Scan: (\d+) mutation sites in ")
@@ -34,7 +35,12 @@ Exit codes are the mutator's own: 0 all killed, 2 baseline failed,
 3 a mutant survived.
 """
 
-DEFAULT_MUTATOR = ".tools/mutator/mutator"
+def _default_mutator() -> str:
+    root = Path(__file__).resolve().parents[1]
+    return str(root / ".tools" / "mutator" / "mutator")
+
+
+DEFAULT_MUTATOR = _default_mutator()
 
 
 def fmt_elapsed(seconds: float) -> str:
