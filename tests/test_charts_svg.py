@@ -18,6 +18,7 @@ def _rows() -> list[dict]:
         {"label": "Sol Ring", "value": 0.4, "low": 0.3, "high": 0.5, "sample": 40},
         {"label": "Mana Crypt", "value": 0.02, "low": None, "high": None, "reason": "fewer than 5 players"},
         {"label": "Mox Opal", "value": None, "reason": "fewer than 30 decks"},
+        {"label": "Gilded Goose", "value": 0.1, "low": None, "high": 0.2, "sample": 12},  # a half interval is none
     ]
 
 
@@ -51,6 +52,9 @@ def _charts() -> dict[str, dict]:
         ),
         "negative": bar_chart(
             [{"label": "Down", "value": -0.3, "low": -0.4, "high": -0.1, "sample": 40}], title="Negative", unit="points"
+        ),
+        "thinband": curve_with_band(
+            {"Mana value 0": 1}, {"Mana value 0": (0, 1)}, {"Mana value 0": 400.0}, title="Thin band"
         ),
         "empty": bar_chart([], title="Nothing"),
     }
