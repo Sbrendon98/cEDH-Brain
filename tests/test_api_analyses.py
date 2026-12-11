@@ -525,3 +525,32 @@ def test_a_preview_source_must_be_text_and_a_dismiss_note_must_be_text(api):
     assert status == 201
     status, data = api.post(f"/api/decks/{deck_id}/suggestions/{suggestion['id']}/dismiss", {"note": 123})
     assert status == 400
+
+
+def test_copying_a_saved_deck_notes_where_it_came_from(api, running):
+    deck_id = save(api)
+    status, copy = api.post("/api/decks", {"copy_of": {"deck_id": deck_id}, "name": "The copy"})
+    assert status == 201
+    assert running.workspace.decks.get(copy["deck_id"]).source == "copy of My Kinnan version 1"
+
+
+def test_deleting_needs_the_id_again_as_text(api):
+    deck_id = save(api)
+    status, data = api.post(f"/api/decks/{deck_id}/delete", {"confirm_id": 123})
+    assert status == 400
+    status, data = api.post(f"/api/decks/{deck_id}/delete", {"confirm_id": deck_id})
+    assert status == 200
+
+
+def test_a_dismiss_without_a_note_is_allowed(api):
+    deck_id = save(api)
+    status, suggestion = api.post(f"/api/decks/{deck_id}/suggestions",
+                                  {"base_version": 1, "card_out": "Sol Ring", "card_in": "Mana Vault", "reason": "why", "author": "owner"})
+    assert status == 201
+    status, data = api.post(f"/api/decks/{deck_id}/suggestions/{suggestion['id']}/dismiss", {})
+    assert status == 200
+
+
+def test_a_commander_line_alone_is_a_loadable_deck(api):
+    status, body = api.post("/api/decks/preview", {"source": "// Commander\n1 Kinnan, Bonder Prodigy\n"})
+    assert status == 200 and body["deck"]["commanders"]
