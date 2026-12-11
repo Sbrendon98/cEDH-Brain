@@ -313,6 +313,13 @@ class Workspace:
             lambda snapshot: analyses.ratings_payload(deck, origin, snapshot, self.store, self.combo_cache, self.fetch, filters),
         )
 
+    def summary(self, ref: DeckRef, filters: Filters) -> dict[str, Any]:
+        pinned, deck, origin = self.resolve(ref)
+        return self._cached(
+            "summary", (pinned,), filters, None,
+            lambda snapshot: analyses.summary_payload(deck, origin, snapshot, self.store, filters),
+        )
+
     def stats(self, ref: DeckRef, filters: Filters) -> dict[str, Any]:
         pinned, deck, origin = self.resolve(ref)
         return self._cached(

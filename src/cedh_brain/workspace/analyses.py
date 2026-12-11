@@ -20,6 +20,7 @@ from cedh_brain.field.package_report import package_report
 from cedh_brain.field.presentation import COMBO_CREDIT, TOP_DECK_CREDIT, day_text
 from cedh_brain.field.ratings import card_stats
 from cedh_brain.field.rating_report import NO_RATINGS, rating_report_of, rating_row_dict
+from cedh_brain.field.summary import summarize_commanders
 from cedh_brain.field.threat import MAX_COMMANDERS, threat_analysis
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.snapshot import Snapshot
@@ -87,6 +88,7 @@ def card_dict(data: CardData | None, name: str) -> dict[str, Any]:
         "color_identity": list(data.color_identity),
         "legalities": dict(data.legalities),
         "image_uri": data.image_uri,
+        "scryfall_uri": data.scryfall_uri,
         "produced_mana": list(data.produced_mana),
     }
 
@@ -309,6 +311,64 @@ def threat_payload(
         **data,
     }
 
+
+def summary_payload(
+    deck: Deck,
+    origin: dict[str, Any],
+    snapshot: Snapshot,
+    store: CardStore,
+    filters: Filters,
+) -> dict[str, Any]:
+    """The dashboard's figures: the commander set's field summary and the deck read as a package against its field.
+
+    The deltas are the package comparison of the deck's non-basic main-deck cards (matching decks versus the rest);
+    a package report already states every label and sample, so nothing is recomputed here.
+    """
+    if not deck.commanders:
+        raise unloadable("the deck names no commander")
+    commanders = deck_commanders(deck)
+    label = commander_label(commanders)
+    summary = summarize_commanders(
+        snapshot, commanders, since_days=filters.since_days, min_players=filters.min_players
+    )
+    include, from_deck = _include_list(deck, (), ())
+    try:
+        report = package_report(
+            snapshot,
+            commanders,
+            include=include,
+            exclude=(),
+            any_=(),
+            since_days=filters.since_days,
+            min_players=filters.min_players,
+            from_deck=from_deck,
+        )
+    except ValueError as error:
+        raise bad_input(str(error)) from error
+    package = report.to_dict()
+    versus = package.get("matching_versus_rest") or {}
+    cards = store.get_many(commanders)
+    return {
+        "provenance": provenance(
+            snapshot,
+            filters,
+            {"deck": label},
+            credits=package.get("credits", (TOP_DECK_CREDIT,)),
+            field_decks={label: summary.decks},
+            deck=origin,
+        ),
+        "commander": summary.to_dict(),
+        "deck": {
+            "include_count": len(include),
+            "field_decks": summary.decks,
+            "matching_decks": (package.get("package") or {}).get("matching_decks"),
+            "evidence": (package.get("package") or {}).get("evidence"),
+            "win_rate": versus.get("win_rate"),
+            "conversion_score": versus.get("conversion_score"),
+            "reading": versus.get("reading"),
+        },
+        "commander_cards": [card_dict(cards.get(name), name) for name in commanders],
+    }
 
 def compare_payload(
     first: Deck,

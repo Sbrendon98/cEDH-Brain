@@ -429,3 +429,49 @@ def test_a_failed_analysis_is_not_cached(tmp_path, snapshot_file):
         assert api.get(f"/api/analysis/combos?deck={deck_id}")[0] == 200
     finally:
         running.close()
+
+
+# --- the dashboard summary -----------------------------------------------------------
+
+def test_the_summary_carries_the_commander_figures_and_the_deck_package(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}")
+    assert status == 200, data
+    commander = data["commander"]
+    assert commander["commanders"] == [KINNAN]
+    assert commander["decks"] > 0 and commander["games"] > 0
+    assert commander["win"]["value"] is not None and commander["win"]["players"] > 0
+    share = commander["meta_share"]
+    assert share["submitted"] > 0 and 0 < share["share"] <= 1 and share["matching"] > 0
+    deck = data["deck"]
+    assert deck["field_decks"] == commander["decks"]
+    assert deck["matching_decks"] >= 0
+    for side in (deck["win_rate"], deck["conversion_score"]):
+        assert side["difference"]["value"] is not None or side["difference"]["reason"]
+    assert data["commander_cards"][0]["name"] == KINNAN and data["commander_cards"][0]["found"]
+    assert "provenance" in data
+
+
+def test_the_summary_of_an_unsaved_preview_deck_is_served(api):
+    ref = preview(api, KINNAN_TEXT)
+    status, data = api.get(f"/api/analysis/summary?deck={ref}")
+    assert status == 200 and data["commander"]["decks"] > 0
+
+
+def test_the_summary_of_a_deck_without_a_commander_is_unloadable(api):
+    status, body = api.post("/api/decks/preview", {"source": "// Main\n1 Sol Ring\n"})
+    assert status == 200
+    status, data = api.get(f"/api/analysis/summary?deck=preview:{body['token']}")
+    assert status == 422 and data["error"]
+
+
+def test_the_summary_matches_the_field_summary_for_the_same_filters(api, running):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}&all_time")
+    assert status == 200
+    from cedh_brain.field.summary import summarize_commanders
+    from cedh_brain.commanders import commander_set
+    reference = summarize_commanders(
+        running.workspace.snapshot(), tuple(sorted(commander_set(KINNAN))), since_days=None
+    ).to_dict()
+    assert data["commander"] == reference

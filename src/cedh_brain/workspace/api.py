@@ -131,6 +131,7 @@ ROUTES: list[tuple[str, str, Handler, int]] = [
     ),
     ("POST", r"/api/edit-preview", lambda ws, p, q, b: ws.preview_edit(b.get("deck"), b.get("operation")), 200),
     ("GET", r"/api/search", _search, 200),
+    ("GET", r"/api/analysis/summary", lambda ws, p, q, b: ws.summary(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/ratings", lambda ws, p, q, b: ws.ratings(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/stats", lambda ws, p, q, b: ws.stats(ref_from(q), filters_from(q)), 200),
     ("GET", r"/api/analysis/combos", lambda ws, p, q, b: ws.deck_combos(ref_from(q), filters_from(q)), 200),
