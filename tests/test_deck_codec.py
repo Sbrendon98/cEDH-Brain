@@ -59,3 +59,15 @@ def test_a_warning_that_is_not_text_is_refused():
     data["warnings"] = ["fine", 3]
     with pytest.raises(ValueError, match="warnings"):
         deck_from_dict(data)
+
+
+def test_extra_boards_named_like_the_main_and_commander_boards_round_trip_apart():
+    deck = Deck(
+        commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander"),),
+        cards=(CardEntry("Island", 1, "main"),),
+        extra_boards={
+            "main": (CardEntry("Mana Crypt", 1, "main"),),
+            "commander": (CardEntry("Thrasios, Triton Hero", 1, "commander"),),
+        },
+    )
+    assert deck_from_dict(deck_to_dict(deck)) == deck
