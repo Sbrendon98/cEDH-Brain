@@ -45,8 +45,14 @@ def test_adding_and_removing_a_card_shows_the_warning_and_saves_new_versions(pag
     open_edit(page, deck_id)
     add_card(page, "counter", "Counterspell")
     assert page.locator("#unsaved-mark").is_visible()
+    assert "7 cards; a Commander deck has 100." in page.inner_text("#edit-warnings")
+    page.fill("#search", "Swords to Plowshares")
+    page.click("#add-typed")
+    page.wait_for_selector("#working-deck >> text=Swords to Plowshares")
     warnings = page.inner_text("#edit-warnings")
-    assert "Counterspell" in warnings and "7 cards; a Commander deck has 100." in warnings, "off-colour and total, live"
+    assert "Swords to Plowshares" in warnings and "8 cards; a Commander deck has 100." in warnings, "off-colour and total, live"
+    page.locator("#working-deck tr", has_text="Swords to Plowshares").locator("button.remove").click()
+    page.wait_for_selector("#working-deck tr:has-text('Swords to Plowshares')", state="detached")
     page.fill("#note", "more blue")
     page.click("#save-version")
     page.wait_for_selector("#unsaved-mark", state="detached")
@@ -259,7 +265,7 @@ def test_two_decks_are_compared_and_the_second_becomes_an_editable_copy(page):
     page.wait_for_selector("#compare-form")
     page.select_option("#c-first", deck_id)
     page.fill("#c-second-text", KINNAN_TEXT_2)
-    page.click("text=Compare")
+    page.get_by_role("button", name="Compare").click()
     page.wait_for_selector("#compare-result .copy-form")
     text = page.inner_text("#compare-result")
     assert "Only in the first deck (1)" in text and "Mana Vault" in text and "Counterspell" in text
@@ -277,20 +283,21 @@ def test_two_decks_are_compared_and_the_second_becomes_an_editable_copy(page):
 def test_comparing_needs_two_decks(page):
     page.goto(f"{page.base}/#/compare")
     page.wait_for_selector("#compare-form")
-    page.click("text=Compare")
+    page.get_by_role("button", name="Compare").click()
     assert "Choose two decks" in page.inner_text("#app")
 
 
 def test_a_deck_can_be_renamed_and_deleted_only_after_typing_its_id(page):
     deck_id = save_deck(page)
+    page.locator("summary", has_text="Rename or delete").click()
     page.fill("#rename", "Kinnan brew")
-    page.click("text=Rename")
+    page.get_by_role("button", name="Rename").click()
     page.wait_for_selector("h1:has-text('Kinnan brew')")
     page.locator("summary", has_text="Rename or delete").click()
     page.fill("#confirm-delete", "wrong-id")
     page.click("text=Delete this deck and its history")
-    page.wait_for_selector("#confirm-delete ~ .error, form + .error")
-    assert page.locator(f"a[href='#/deck/{deck_id}']").count() == 0 or True
+    page.wait_for_selector("details .error")
+    assert "type its id again" in page.inner_text("details .error")
     page.fill("#confirm-delete", deck_id)
     page.click("text=Delete this deck and its history")
     page.wait_for_selector(f"text=Deleted {deck_id}.")

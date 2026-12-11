@@ -173,3 +173,22 @@ def test_an_analysis_without_a_window_uses_the_default_the_server_was_started_wi
         assert api.get(f"/api/analysis/ratings?deck=preview:{token}&since_days=90")[1]["provenance"]["filters"]["since_days"] == 90
     finally:
         running.close()
+
+
+def test_a_browser_that_hangs_up_mid_request_leaves_no_traceback(running, monkeypatch, capsys):
+    import socket
+    import struct
+    import time
+
+    def slow():
+        time.sleep(0.4)
+        return {"decks": [], "damaged": []}
+
+    monkeypatch.setattr(running.workspace, "list_decks", slow)
+    address, port = running.server.server_address
+    with socket.create_connection((address, port)) as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset, as a browser tab does
+        sock.sendall(f"GET /api/decks HTTP/1.1\r\nHost: {address}:{port}\r\n\r\n".encode())
+    time.sleep(0.8)
+    assert capsys.readouterr().err == ""
+    assert raw(running, "GET", "/api/config")[0] == 200

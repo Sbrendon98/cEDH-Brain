@@ -117,7 +117,7 @@
     const panels = r.threats.map(t => threatPanel(t)).concat([sharedPanel(r.shared)]);
     const names = r.threats.map(t => t.commander).concat(["Shared combos"]);
     const tabs = h("div", { class: "tabs", role: "tablist", "aria-label": "Commanders of the pod" });
-    const buttons = names.map((name, i) => h("button", { type: "button", role: "tab", id: `tab-${i}`, "aria-selected": i === 0, "aria-controls": `tabpanel-${i}`, onclick: () => select(i) }, name));
+    const buttons = names.map((name, i) => h("button", { type: "button", role: "tab", id: `tab-${i}`, "aria-selected": String(i === 0), "aria-controls": `tabpanel-${i}`, onclick: () => select(i) }, name));
     tabs.append(...buttons);
     const holders = panels.map((panel, i) => h("div", { role: "tabpanel", id: `tabpanel-${i}`, "aria-labelledby": `tab-${i}`, hidden: i !== 0 }, panel));
     function select(index) {

@@ -53,6 +53,8 @@ class Handler(BaseHTTPRequestHandler):
             self._route(method)
         except ApiError as error:
             self._send_error(error)
+        except ConnectionError:
+            return  # the browser went away; there is nobody to answer
         except Exception as error:  # the cause goes to the owner's log, never to the page
             self._send_error(to_api_error(error))
 
@@ -149,6 +151,14 @@ class Handler(BaseHTTPRequestHandler):
 PLAN_TWO = {"/api/summary": Handler._summary, "/api/commander": Handler._commander}
 
 
+class LocalServer(ThreadingHTTPServer):
+    """A tab that closes while its answer is being written is not an error worth a traceback."""
+
+    def handle_error(self, request, client_address) -> None:
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
 def create_server(
     snapshot_path: Path, port: int = 0, since_days: int | None = None, *, workspace: Workspace | None = None
 ) -> ThreadingHTTPServer:
@@ -157,7 +167,7 @@ def create_server(
     snapshot = workspace.snapshot()
     if since_days is not None:
         snapshot = snapshot.last_days(since_days)
-    server = ThreadingHTTPServer((LOOPBACK, port), Handler)
+    server = LocalServer((LOOPBACK, port), Handler)
     bound = server.server_address[1]
     handler = type(
         "Bound",

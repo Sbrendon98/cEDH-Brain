@@ -202,8 +202,8 @@
       const order = ["Commander", ...TYPE_ORDER, "Main deck", "Other", "Unknown type (card data unavailable)"];
       const names = [...groups.keys()].sort((a, b) => (order.indexOf(a) === -1 ? 99 : order.indexOf(a)) - (order.indexOf(b) === -1 ? 99 : order.indexOf(b)) || a.localeCompare(b));
       const toggle = h("p", {}, "Group by ",
-        h("button", { type: "button", id: "group-type", "aria-pressed": mode === "type", onclick: () => { sections.cards.dataset.group = "type"; renderCards(); } }, "type"), " ",
-        h("button", { type: "button", id: "group-board", "aria-pressed": mode === "board", onclick: () => { sections.cards.dataset.group = "board"; renderCards(); } }, "board"));
+        h("button", { type: "button", id: "group-type", "aria-pressed": String(mode === "type"), onclick: () => { sections.cards.dataset.group = "type"; renderCards(); } }, "type"), " ",
+        h("button", { type: "button", id: "group-board", "aria-pressed": String(mode === "board"), onclick: () => { sections.cards.dataset.group = "board"; renderCards(); } }, "board"));
       const total = deck.commanders.reduce((n, e) => n + e.quantity, 0) + deck.cards.reduce((n, e) => n + e.quantity, 0);
       const body = [h("p", { class: "muted" }, `${plural(total, "card")} in the commander and main boards (exact). ${GROUP_NOTE}`), toggle];
       for (const group of names) {
