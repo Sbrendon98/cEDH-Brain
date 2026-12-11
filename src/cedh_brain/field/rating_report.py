@@ -21,7 +21,7 @@ from cedh_brain.field.associations import Build, builds, card_pairs, combo_assoc
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
 from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
-from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT, day_text, round_value
+from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT, WORDING, day_text, round_value
 from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, points, rate_deck, rules_text
 from cedh_brain.field.safeguards import FamilyResult
 from cedh_brain.importers.load import load_deck
@@ -31,7 +31,6 @@ from cedh_brain.snapshot import Snapshot
 
 WEAK_FIELD = 100
 NO_RATINGS = 30
-WORDING = "associated with, not caused by"
 PAIR_LIMIT = 10
 
 

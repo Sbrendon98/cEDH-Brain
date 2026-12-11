@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 TOP_DECK_CREDIT = "Data provided by TopDeck.gg"
 COMBO_CREDIT = "Combos from Commander Spellbook"
 CARD_CREDIT = "Card data from Scryfall"
+WORDING = "associated with, not caused by"
 
 
 def day_text(seconds: int | None) -> str | None:
