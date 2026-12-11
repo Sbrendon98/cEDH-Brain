@@ -24,6 +24,8 @@ from cedh_brain.windows import positive_int
 FETCH = default_fetch
 NO_SNAPSHOT = "no snapshot at {path}; run scripts/topdeck_fetch.py first"
 NO_COMMANDER = 'the commander is empty: give a name, or a partner pair as "A / B"'
+NO_FILTER_CARD = "name at least one --include or --exclude card"
+DECK_WITHOUT_CARDS = "the deck has no main-deck non-basic cards"
 
 
 def _deck_subject(source: str) -> tuple[frozenset[str], list[str]]:
@@ -78,6 +80,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if not commanders:
         print(NO_COMMANDER, file=sys.stderr)
+        return 1
+    if not include and not args.exclude:
+        reason = f"{DECK_WITHOUT_CARDS}: {NO_FILTER_CARD}" if from_deck else NO_FILTER_CARD
+        print(reason, file=sys.stderr)
         return 1
     path = snapshot_path(args.data)
     if not path.exists():

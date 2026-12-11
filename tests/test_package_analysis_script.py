@@ -66,7 +66,7 @@ def headers(out: str) -> list[str]:
 
 
 def test_a_missing_snapshot_exits_one_with_the_exact_message(tmp_path, capsys):
-    assert script.main(["--commander", PAIR_LABEL, "--data", str(tmp_path)]) == 1
+    assert script.main(["--commander", PAIR_LABEL, "--include", OTAWARA, "--data", str(tmp_path)]) == 1
     path = tmp_path / "topdeck" / "snapshot.jsonl.gz"
     assert f"no snapshot at {path}; run scripts/topdeck_fetch.py first" in capsys.readouterr().err
 
@@ -95,7 +95,7 @@ def test_the_json_run_prints_the_same_report_as_plain_data(tmp_path, capsys):
 
 def test_the_window_and_the_minimum_size_are_printed(tmp_path, capsys):
     data = data_dir_with_snapshot(tmp_path)
-    assert script.main(["--commander", PAIR_LABEL, "--since-days", "30", "--min-players", "3", "--data", str(data)]) == 0
+    assert script.main(["--commander", PAIR_LABEL, "--include", OTAWARA, "--since-days", "30", "--min-players", "3", "--data", str(data)]) == 0
     out = capsys.readouterr().out
     assert "(last 30 days, exact)" in out
     assert "tournaments: at least 3 players (exact)" in out
@@ -133,8 +133,30 @@ def test_a_deck_list_that_matches_no_deck_says_so_plainly(tmp_path, capsys):
 
 def test_a_commander_with_no_decks_prints_n_a_for_the_share(tmp_path, capsys):
     data = data_dir_with_snapshot(tmp_path)
-    assert script.main(["--commander", "Kinnan, Bonder Prodigy", "--all-time", "--data", str(data)]) == 0
+    assert script.main(["--commander", "Kinnan, Bonder Prodigy", "--include", OTAWARA, "--all-time", "--data", str(data)]) == 0
     assert "share of the field's decks: n/a (the field has no decks)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("filter_args", [[], ["--any", OTAWARA]])
+def test_a_package_with_no_include_or_exclude_card_exits_one(tmp_path, capsys, filter_args):
+    data = data_dir_with_snapshot(tmp_path)
+    assert script.main(["--commander", PAIR_LABEL, *filter_args, "--all-time", "--data", str(data)]) == 1
+    assert "name at least one --include or --exclude card" in capsys.readouterr().err
+
+
+def test_a_deck_with_only_basic_lands_exits_one_and_says_why(tmp_path, capsys):
+    data = data_dir_with_snapshot(tmp_path)
+    deck = deck_file(tmp_path, "// Commander\n1 Thrasios, Triton Hero\n1 Tymna the Weaver\n// Main\n1 Forest\n")
+    assert script.main(["--deck", str(deck), "--all-time", "--data", str(data)]) == 1
+    assert "the deck has no main-deck non-basic cards: name at least one --include or --exclude card" in capsys.readouterr().err
+
+
+def test_an_exclude_card_alone_is_a_filter_and_runs(tmp_path, capsys):
+    data = data_dir_with_snapshot(tmp_path)
+    assert script.main(["--commander", PAIR_LABEL, "--exclude", OTAWARA, "--all-time", "--data", str(data)]) == 0
+    out = capsys.readouterr().out
+    assert f"excludes: {OTAWARA} (the deck must hold none of them)" in out
+    assert "matching decks: 1 of 3 in the field (counted)" in out
 
 
 def test_a_deck_with_no_commander_exits_one(tmp_path, capsys):
