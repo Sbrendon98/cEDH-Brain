@@ -1,3 +1,10 @@
+"""Saved decks: the owner's editable decks, each with an immutable version history.
+
+Layout under the decks folder: ``index.json`` (id, name, source, creation time, and the next id counter) and one
+folder per deck holding ``v0001.json``, ``v0002.json``, ... A version file is written once: it is linked into place
+with no overwrite, so two writers that both base their save on the same version cannot both succeed. The index is
+replaced atomically under an exclusive lock. A damaged version file is named and skipped by listings.
+"""
 from __future__ import annotations
 
 import contextlib
