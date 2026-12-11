@@ -268,6 +268,13 @@ def test_a_combo_naming_only_the_commander_and_basic_lands_is_untracked_not_play
     assert "only the commander and basic lands, not tracked: 3 combos (counted): 1, 2, 3" in combo_stats_lines(stats)
 
 
+def test_running_decks_are_the_decks_holding_a_tracked_card_and_none_for_untracked_or_uncounted_combos():
+    field = field_of([entry(0, {"A"}, 3, 5, player="p0"), entry(1, {"B"}, 1, 5, player="p1")])
+    combos = report_of(variant("1", [KINNAN, "A"]), variant("2", [KINNAN, "Forest"]), variant("3", []))
+    running = {combo.id: combo_stats.running_decks(field, combo) for combo in combos.included}
+    assert running == {"1": frozenset({0}), "2": frozenset(), "3": frozenset()}
+
+
 def test_the_unplayed_ids_print_at_most_twenty_inline_and_the_data_keeps_them_all():
     field = field_of([entry(0, {"A"}, 3, 5, player="p0")])
     stats = field_combo_stats(field, report_of(*[variant(str(k), [f"Missing {k}"]) for k in range(25)]))

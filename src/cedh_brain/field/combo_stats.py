@@ -189,6 +189,18 @@ def _count(field: CommanderField, combo: Combo) -> tuple[tuple[str, ...], tuple[
     return held, basics
 
 
+def running_decks(field: CommanderField, combo: Combo) -> frozenset[int]:
+    """The indices (into ``field.entries``) of the decks running ``combo``, counted as the combo rows count them.
+
+    Empty when the combo names no card a field tracks: no card at all, or only the commander and basic lands.
+    """
+    counted = _count(field, combo)
+    if counted is None or not counted[0]:
+        return frozenset()
+    roles = package_roles(field.commanders, include=counted[0])
+    return frozenset(index for index, entry in enumerate(field.entries) if roles.matches(entry))
+
+
 @dataclass
 class _Partition:
     """The combos of one field, each in exactly one group."""
