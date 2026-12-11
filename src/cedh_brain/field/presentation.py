@@ -22,3 +22,11 @@ def round_value(value: float | None) -> float | None:
 def window_line(start: int, end: int, detail: str) -> str:
     """The window of the snapshot the field reads, as both field reports print it; detail is the window and its filters."""
     return f"window: {day_text(start)} to {day_text(end)} ({detail}, exact)"
+
+
+def window_text(span: tuple[int, int] | None, since_days: int | None) -> str:
+    """The window line of a field report from its tournaments' span and the window asked for (None: all time)."""
+    if span is None:
+        return "window: no tournaments in the window (exact)"
+    days = "all time" if since_days is None else f"last {since_days} days"
+    return window_line(span[0], span[1], days)

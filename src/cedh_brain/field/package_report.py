@@ -15,7 +15,7 @@ from cedh_brain.field.elsewhere import NO_POOLED_AVERAGE, Elsewhere, ElsewhereRo
 from cedh_brain.field.field import DEFAULT_WINDOW_DAYS, build_field
 from cedh_brain.field.insights import percent
 from cedh_brain.field.package import NEEDS_PLAYERS, Comparison, PackageResult, analyse_package
-from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_line
+from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_text
 from cedh_brain.field.ratings import points
 from cedh_brain.field.results import BEST_RESULTS_LIMIT, BestResult, best_results
 from cedh_brain.field.summary import Figure
@@ -182,10 +182,7 @@ class PackageReport:
         return lines
 
     def _window_line(self) -> str:
-        if self.span is None:
-            return "window: no tournaments in the window (exact)"
-        days = "all time" if self.since_days is None else f"last {self.since_days} days"
-        return window_line(self.span[0], self.span[1], days)
+        return window_text(self.span, self.since_days)
 
     def _size_line(self) -> str:
         if self.min_players is None:
