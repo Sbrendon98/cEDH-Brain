@@ -25,13 +25,13 @@ from cedh_brain.field.combo_stats import (
     combo_stats_lines,
     fetch_field_combo_stats,
     field_combo_stats,
+    running_decks,
 )
 from cedh_brain.field.estimates import proportion
-from cedh_brain.field.field import BASIC_LANDS, DEFAULT_WINDOW_DAYS, CommanderField, build_field, windowed
-from cedh_brain.field.package import package_roles
+from cedh_brain.field.field import DEFAULT_WINDOW_DAYS, CommanderField, build_field, windowed
 from cedh_brain.field.package_report import count_text, percent_or
 from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_text
-from cedh_brain.snapshot import Snapshot, front_face, is_complete
+from cedh_brain.snapshot import Snapshot, is_complete
 
 MAX_COMMANDERS = 4
 NO_COMMANDERS = 'give 1 to 4 commanders, each a name or a partner pair as "A / B"'
@@ -219,20 +219,11 @@ def _field_stats(field: CommanderField, cache_dir: Path, fetch: Fetcher, refresh
     return fetch_field_combo_stats(field, cache_dir, fetch, refresh)
 
 
-def _running(field: CommanderField, combo: Combo) -> frozenset[int]:
-    """The decks of the field holding every card the combo names, counted as the combo rows count them."""
-    commanders = frozenset(field.commanders)
-    names = dict.fromkeys(front_face(card) for card in combo.cards)
-    held = [name for name in names if name not in commanders and name not in BASIC_LANDS]
-    roles = package_roles(field.commanders, include=held)
-    return frozenset(index for index, entry in enumerate(field.entries) if roles.matches(entry))
-
-
 def _win_conditions(field: CommanderField, rows: tuple[ComboRow, ...]) -> tuple[WinCondition, ...]:
     combos: dict[str, int] = {}
     decks: dict[str, set[int]] = {}
     for row in rows:
-        running = _running(field, row.combo)
+        running = running_decks(field, row.combo)
         for feature in dict.fromkeys(row.combo.produces):
             combos[feature] = combos.get(feature, 0) + 1
             decks.setdefault(feature, set()).update(running)
@@ -263,13 +254,19 @@ def _play_text(names: tuple[str, ...], row: ComboRow) -> str:
 
 
 def _win_line(threat: CommanderThreat) -> str:
+    reason = threat.combos.reason
+    if reason is not None:
+        return f"win conditions: n/a ({reason})"
     if not threat.win_conditions:
         return f"win conditions: {NO_WINNING_LISTS} (counted)"
     items = "; ".join(
         f"{item.feature} {count_text(item.combos, 'combo')}, run by {item.decks} of {threat.field_decks} decks"
         for item in threat.win_conditions
     )
-    return f"win conditions: {items} (counted; decks running at least one of those combos, associated with)"
+    return (
+        f"win conditions: {items} (counted; decks running at least one of those combos, associated with; "
+        "combos with templates are counted on their named cards only)"
+    )
 
 
 def _combo_lines(row: ComboRow) -> list[str]:
@@ -305,15 +302,17 @@ def _combos_dict(stats: FieldComboStats) -> dict:
 
 
 def _threat_dict(threat: CommanderThreat) -> dict:
+    reason = threat.combos.reason
     return {
         "commander": commander_label(threat.commanders),
         "commanders": list(threat.commanders),
         "field_decks": threat.field_decks,
         "decks_with_list": threat.decks_with_list,
         "meta_share": {"value": round_value(threat.meta_share), "basis": "counted"},
-        "win_conditions": [
-            {"feature": item.feature, "combos": item.combos, "decks": item.decks} for item in threat.win_conditions
-        ],
+        "win_conditions": None
+        if reason is not None
+        else [{"feature": item.feature, "combos": item.combos, "decks": item.decks} for item in threat.win_conditions],
+        "win_conditions_reason": reason,
         "combos": _combos_dict(threat.combos),
     }
 

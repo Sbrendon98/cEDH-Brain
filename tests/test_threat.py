@@ -166,6 +166,9 @@ def test_a_commander_with_no_field_says_so_and_the_others_still_print(tmp_path):
     text = text_of(report)
     assert f"no combo rows: {NO_FIELD}" in text
     assert "[100]" in text
+    assert f"win conditions: n/a ({NO_FIELD})" in text
+    nobody_plain = report.to_dict()["threats"][1]
+    assert nobody_plain["win_conditions"] is None and nobody_plain["win_conditions_reason"] == NO_FIELD
 
 
 def test_a_spellbook_failure_for_one_commander_leaves_the_others(tmp_path):
@@ -176,6 +179,10 @@ def test_a_spellbook_failure_for_one_commander_leaves_the_others(tmp_path):
     assert second.combos.reason == reason and second.combos.rows == ()
     assert first.combos.reason is None and first.combos.rows
     assert f"no combo rows: {reason}" in text_of(report)
+    assert f"win conditions: n/a ({reason})" in text_of(report)
+    failed = report.to_dict()["threats"][1]
+    assert failed["win_conditions"] is None and failed["win_conditions_reason"] == reason
+    assert report.to_dict()["threats"][0]["win_conditions_reason"] is None
 
 
 @pytest.mark.parametrize(
@@ -335,3 +342,42 @@ def test_features_with_the_same_deck_count_list_the_one_with_more_combos_first(t
     )
     (threat,) = threat_analysis(snapshot, ["Solo Commander"], cache_dir=tmp_path, fetch=fetch).threats
     assert win_list(threat) == [("Zeta", 2, 2), ("Alpha", 1, 2)]
+
+
+def test_a_win_line_says_combos_with_templates_are_counted_on_their_named_cards(tmp_path):
+    snapshot = snapshot_of(tmp_path, deck("d1", ["A"]))
+    fetch = pod_fetch(
+        {frozenset({"Solo Commander"}): [variant("1", ["A"], templates=["any creature"], produces=["Win the game"])]}
+    )
+    report = threat_analysis(snapshot, ["Solo Commander"], cache_dir=tmp_path, fetch=fetch)
+    assert "combos with templates are counted on their named cards only" in text_of(report)
+
+
+def test_a_shared_combo_that_is_not_the_top_row_of_a_commander_is_still_shared(tmp_path):
+    snapshot = snapshot_of(
+        tmp_path,
+        deck("x1", ["A", "B"], commanders=("X",)),
+        deck("x2", ["A"], commanders=("X",)),
+        deck("y1", ["B"], commanders=("Y",)),
+        deck("y2", ["B"], commanders=("Y",)),
+    )
+    fetch = pod_fetch({frozenset({"X"}): [variant("1", ["A"]), variant("2", ["B"])], frozenset({"Y"}): [variant("2", ["B"])]})
+    report = threat_analysis(snapshot, ["X", "Y"], cache_dir=tmp_path, fetch=fetch, top=1)
+    first, _ = report.threats
+    assert [row.combo.id for row in first.combos.rows] == ["1"]
+    (item,) = report.shared
+    assert item.combo.id == "2"
+    assert {names: row.decks for names, row in item.by_commander} == {("X",): 1, ("Y",): 2}
+
+
+def test_every_key_of_the_plain_data_is_a_string(report):
+    def keys_are_strings(value):
+        if isinstance(value, dict):
+            assert all(isinstance(key, str) for key in value)
+            for item in value.values():
+                keys_are_strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                keys_are_strings(item)
+
+    keys_are_strings(report.to_dict())

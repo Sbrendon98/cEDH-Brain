@@ -12,7 +12,7 @@ from pathlib import Path
 
 from cedh_brain.cli import print_report
 from cedh_brain.config import data_dir, snapshot_path
-from cedh_brain.field.threat import threat_analysis
+from cedh_brain.field.threat import pod_sets, threat_analysis
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.snapshot import Snapshot
 from cedh_brain.windows import positive_int
@@ -47,25 +47,26 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    try:
+        pod_sets(args.commander)
+    except ValueError as error:
+        print(f"cannot analyse the threats: {error}", file=sys.stderr)
+        return 1
     root = data_dir() if args.data is None else args.data
     path = snapshot_path(root)
     if not path.exists():
         print(NO_SNAPSHOT.format(path=path), file=sys.stderr)
         return 1
-    try:
-        report = threat_analysis(
-            Snapshot(path),
-            args.commander,
-            cache_dir=root / "combos",
-            fetch=FETCH,
-            refresh=args.refresh_combos,
-            since_days=None if args.all_time else args.since_days,
-            min_players=args.min_players,
-            top=args.top,
-        )
-    except ValueError as error:
-        print(f"cannot analyse the threats: {error}", file=sys.stderr)
-        return 1
+    report = threat_analysis(
+        Snapshot(path),
+        args.commander,
+        cache_dir=root / "combos",
+        fetch=FETCH,
+        refresh=args.refresh_combos,
+        since_days=None if args.all_time else args.since_days,
+        min_players=args.min_players,
+        top=args.top,
+    )
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
     else:

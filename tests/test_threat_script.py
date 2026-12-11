@@ -88,3 +88,13 @@ def test_a_run_without_a_commander_is_refused_by_the_argument_parser(tmp_path, c
         script.main(["--data", str(data_dir(tmp_path))])
     assert refused.value.code == 2
     assert "--commander" in capsys.readouterr().err
+
+
+def test_the_commanders_are_checked_before_the_snapshot_as_in_package_analysis(tmp_path, capsys):
+    args = ["--data", str(tmp_path)]
+    for label in [TT_LABEL, KT_LABEL, TY_LABEL, TAYAM_LABEL, NOBODY_LABEL]:
+        args += ["--commander", label]
+    assert script.main(args) == 1
+    err = capsys.readouterr().err
+    assert "cannot analyse the threats: at most 4 commanders in a pod, not 5" in err
+    assert "no snapshot" not in err
