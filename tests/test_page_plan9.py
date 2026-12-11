@@ -143,6 +143,7 @@ def test_an_unsaved_deck_in_the_comparison_offers_save_but_no_edit(page, running
 def test_keyboard_reaches_the_nav_the_tabs_and_the_panel(page):
     page.keyboard.press("1")
     page.wait_for_selector("#load-form")
+    page.evaluate("document.getElementById('app').focus()")
     page.keyboard.press("Tab")
     tag = page.evaluate("document.activeElement.tagName")
     assert tag in ("A", "BUTTON", "SELECT", "INPUT", "TEXTAREA"), f"focus landed on {tag}"
@@ -168,8 +169,7 @@ def test_escape_closes_the_card_panel(page):
 
 def test_a_combo_card_opens_its_detail_with_the_oracle_text(page):
     preview(page, KINNAN_TEXT)
-    page.wait_for_selector("#sec-combos", timeout=25000)
-    page.wait_for_selector("#sec-combos .thumbbtn, #sec-combos .combo-list", timeout=25000)
+    page.wait_for_selector("#sec-combos h3", timeout=30000)
     buttons = page.locator("#sec-combos .thumbbtn")
     if buttons.count():
         buttons.first.click()

@@ -443,7 +443,8 @@ function imagePlaceholder(c) {
       const body = [h("p", { class: "muted" }, `The field: ${plural(r.field.decks, "deck")} of this commander (counted), ${plural(r.field.games, "game")}, ${r.field.players} players. Ratings are estimates; a difference is associated with a card, never caused by it.`)];
       if (r.field.field_warning) body.push(h("p", { class: "note" }, r.field.field_warning));
       if (!r.ratings.length) body.push(h("p", { class: "muted" }, na("no cards of this deck could be rated")));
-      else body.push(table(null, ["Card", "Decks with / without", "Play rate", "Win rate with", "Win rate without", "Win difference", "Top-cut difference", "Rating"], r.ratings.map(row => [
+      else if (r.charts && r.charts[0]) body.push(Charts.fromDict(r.charts[0]));
+      if (r.ratings.length) body.push(table(null, ["Card", "Decks with / without", "Play rate", "Win rate with", "Win rate without", "Win difference", "Top-cut difference", "Rating"], r.ratings.map(row => [
         h("button", { type: "button", class: "link", onclick: e => openCard(row.name, e.currentTarget) }, row.name),
         `${row.decks_with} / ${row.decks_without}`,
         row.play_rate === null ? na("no field") : figure(pct(row.play_rate), "counted"),
@@ -547,11 +548,17 @@ function imagePlaceholder(c) {
       const body = [h("p", { class: "muted" }, `${c.rule}. Compared with ${plural(c.compared, "field deck")} of ${c.decks} (counted); where the deck sits is a position, not advice.`)];
       if (c.reason) body.push(h("p", { class: "note" }, na(c.reason)));
       if (c.own_missing.length) body.push(h("p", { class: "note" }, `Cards of this deck without card data, so no position is given: ${c.own_missing.join(", ")}`));
-      const curveRows = c.rows.filter(r => /^Mana value/.test(r.label));
-      const otherRows = c.rows.filter(r => !/^Mana value/.test(r.label));
-      if (otherRows.length) body.push(Charts.bands(otherRows, "Card types, lands and mana value against the field"));
-      if (data.stats && curveRows.length) body.push(Charts.curve(data.stats.composition.curve, curveRows));
-      else if (curveRows.length) body.push(h("p", { class: "muted", id: "curve-wait" }, "The mana curve chart appears when the deck's statistics have loaded."));
+      const charts = (data.ratings && data.ratings.charts) || [];
+      const curveChart = charts.find(chart => chart.kind === "curve_with_band");
+      const typesChart = charts.find(chart => chart.kind === "composition_bars");
+      if (typesChart) body.push(Charts.fromDict(typesChart));
+      if (curveChart) body.push(Charts.fromDict(curveChart));
+      if (!charts.length) {
+        const curveRows = c.rows.filter(r => /^Mana value/.test(r.label));
+        const otherRows = c.rows.filter(r => !/^Mana value/.test(r.label));
+        if (otherRows.length) body.push(Charts.bands(otherRows, "Card types, lands and mana value against the field"));
+        if (data.stats && curveRows.length) body.push(Charts.curve(data.stats.composition.curve, curveRows));
+      }
       fill("composition", ...body);
     }
 

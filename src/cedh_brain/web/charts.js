@@ -149,5 +149,120 @@ const Charts = (() => {
     return figure(svg, caption, twin);
   }
 
-  return { bands, curve, bars, trend, table, html };
+  /* ---- charts built from the library's own chart dicts (cedh_brain.charts): the data, ticks and text
+     twin all come from the API; this code only draws them. -------------------------------------------- */
+
+  const UNITS = {
+    points: v => `${(100 * v).toFixed(1).replace(/\.0$/, "")} pt`,
+    percent: v => `${(100 * v).toFixed(1).replace(/\.0$/, "")}%`,
+    plain: v => `${v % 1 ? v.toFixed(2) : v}`,
+  };
+
+  function fromDict(chart) {
+    const fig = html("figure", { class: "chart", role: "img", "aria-label": chart.title });
+    fig.append(html("div", { class: "chart-title" }, chart.title));
+    const sub = [chart.basis, chart.sample ? `${chart.sample} decks` : null].filter(Boolean).join(" · ");
+    if (sub) fig.append(html("div", { class: "chart-sub" }, sub));
+    fig.append(chart.kind === "forest" ? forestSvg(chart) : verticalSvg(chart));
+    for (const note of chart.notes || []) fig.append(html("p", { class: "basis" }, note));
+    const details = html("details", { class: "tabletwin" }, html("summary", {}, "The same numbers as a table"));
+    details.append(dictTable(chart.table));
+    fig.append(details);
+    return fig;
+  }
+
+  function scale(chart, height, pad) {
+    const ticks = chart.ticks.length ? chart.ticks : [0, 1];
+    const low = Math.min(...ticks), high = Math.max(...ticks);
+    const span = high - low || 1;
+    const y = v => pad + (1 - (v - low) / span) * (height - 2 * pad);
+    return { low, high, span, y, label: v => (UNITS[chart.unit] || UNITS.plain)(v) };
+  }
+
+  function axis(group, chart, sc, width, height, pad) {
+    for (const tick of chart.ticks)
+      group.append(el("line", { x1: 40, x2: width - 8, y1: sc.y(tick), y2: sc.y(tick), stroke: "var(--border)", "stroke-width": 1 }));
+    for (const tick of chart.ticks)
+      group.append(el("text", { x: 36, y: sc.y(tick) + 4, "text-anchor": "end", fill: "var(--text-mute)", "font-size": 11 }, sc.label(tick)));
+  }
+
+  function verticalSvg(chart) {
+    const n = Math.max(chart.x.length, 1);
+    const width = Math.max(560, 70 * n), height = 260, pad = 24, left = 44, bottom = 58;
+    const sc = scale(chart, height - bottom, pad);
+    const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "presentation" });
+    axis(svg, chart, sc, width, height, pad);
+    const bandWidth = width / n;
+    const series = chart.series || [];
+    chart.x.forEach((label, i) => {
+      const cx = left + bandWidth * (i + 0.5);
+      const low = chart.low ? chart.low[i] : null, high = chart.high ? chart.high[i] : null;
+      if (low != null && high != null)
+        svg.append(el("rect", { x: cx - Math.min(18, bandWidth / 3), y: sc.y(high), width: Math.min(36, bandWidth * 2 / 3),
+          height: Math.max(1, sc.y(low) - sc.y(high)), fill: "var(--chart-4)", opacity: 0.25 }));
+      const v = chart.y ? chart.y[i] : null;
+      if (v != null)
+        svg.append(el("rect", { x: cx - Math.min(10, bandWidth / 4), y: sc.y(v), width: Math.min(20, bandWidth / 2),
+          height: Math.max(1, sc.y(Math.max(sc.low, 0)) - sc.y(v)), fill: "var(--chart-1)" }));
+      else
+        svg.append(el("text", { x: cx, y: sc.y(sc.low) - 6, "text-anchor": "middle", fill: "var(--text-mute)", "font-size": 10 },
+          (chart.table[i + 1] || [])[1] || "n/a"));
+      for (const s of series) {
+        const value = s.values[i];
+        if (value != null)
+          svg.append(el("circle", { cx, cy: sc.y(value), r: 3, fill: "var(--chart-2)" }));
+      }
+      svg.append(el("text", { x: cx, y: height - bottom + 16, "text-anchor": "middle", fill: "var(--text-mute)", "font-size": 11 }, label));
+    });
+    return svg;
+  }
+
+  function forestSvg(chart) {
+    const n = Math.max(chart.x.length, 1);
+    const rowH = 22, height = n * rowH + 56, width = 620, left = 210, right = 40;
+    const sc = scale(chart, height - 40, 10);
+    const svg = el("svg", { viewBox: `0 0 ${width} ${height}`, width, height, role: "presentation" });
+    for (const tick of chart.ticks) {
+      const x = left + ((tick - sc.low) / sc.span) * (width - left - right);
+      svg.append(el("line", { x1: x, x2: x, y1: 26, y2: height - 30, stroke: "var(--border)", "stroke-width": 1 }));
+      svg.append(el("text", { x, y: 18, "text-anchor": "middle", fill: "var(--text-mute)", "font-size": 11 }, sc.label(tick)));
+    }
+    const ref = chart.reference && chart.reference.value != null ? chart.reference : null;
+    if (ref) {
+      const x = left + ((ref.value - sc.low) / sc.span) * (width - left - right);
+      svg.append(el("line", { x1: x, x2: x, y1: 26, y2: height - 30, stroke: "var(--chart-4)", "stroke-width": 1.5, "stroke-dasharray": "4 3" }));
+      svg.append(el("text", { x: Math.min(x + 4, width - 90), y: height - 12, fill: "var(--text-mute)", "font-size": 11 }, ref.label));
+    }
+    chart.x.forEach((label, i) => {
+      const cy = 34 + rowH * i;
+      svg.append(el("text", { x: left - 8, y: cy + 4, "text-anchor": "end", fill: "var(--text)", "font-size": 11 }, label));
+      const v = chart.y ? chart.y[i] : null, low = chart.low ? chart.low[i] : null, high = chart.high ? chart.high[i] : null;
+      const px = value => left + ((value - sc.low) / sc.span) * (width - left - right);
+      if (v == null) {
+        svg.append(el("text", { x: left + 4, y: cy + 4, fill: "var(--text-mute)", "font-size": 10 }, (chart.table[i + 1] || [])[1] || "n/a"));
+        return;
+      }
+      if (low != null && high != null)
+        svg.append(el("line", { x1: px(low), x2: px(high), y1: cy, y2: cy, stroke: "var(--chart-1)", "stroke-width": 2, opacity: 0.55 }));
+      svg.append(el("circle", { cx: px(v), cy, r: 4, fill: "var(--chart-1)" }));
+    });
+    return svg;
+  }
+
+  function dictTable(rows) {
+    const t = html("table");
+    if (rows && rows.length) {
+      const head = html("tr");
+      for (const cell of rows[0]) head.append(html("th", { scope: "col" }, cell));
+      t.append(head);
+      for (const row of rows.slice(1)) {
+        const tr = html("tr");
+        for (const cell of row) tr.append(html("td", {}, cell));
+        t.append(tr);
+      }
+    }
+    return t;
+  }
+
+  return { bands, curve, bars, trend, table, html, fromDict };
 })();

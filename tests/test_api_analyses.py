@@ -105,13 +105,19 @@ def test_a_small_field_is_flagged_as_a_small_sample(api):
     assert big["provenance"]["small_sample"] is False
 
 
+def without_charts(payload):
+    """The payload without the chart dicts: they are cedh_brain.charts' own rendering of the report rows,
+    checked for equality against the library in test_the_rating_payload_carries_the_librarys_chart_dicts."""
+    return {key: value for key, value in payload.items() if key not in ("provenance", "charts")}
+
+
 def test_the_report_is_the_librarys_own_with_nothing_added_or_computed(api, running, snapshot_file):
     deck_id = save(api)
     served = api.get(f"/api/analysis/ratings?deck={deck_id}&since_days=60")[1]
     library = as_served(rating_report(
         KINNAN_TEXT, Snapshot(snapshot_file), running.workspace.store, running.workspace.combo_cache, Net(), since_days=60
     ))
-    assert without_provenance(served) == library
+    assert without_charts(served) == library
 
 
 # --- decks as analysis subjects --------------------------------------------------------------
@@ -554,3 +560,17 @@ def test_a_dismiss_without_a_note_is_allowed(api):
 def test_a_commander_line_alone_is_a_loadable_deck(api):
     status, body = api.post("/api/decks/preview", {"source": "// Commander\n1 Kinnan, Bonder Prodigy\n"})
     assert status == 200 and body["deck"]["commanders"]
+
+
+def test_the_rating_payload_carries_the_librarys_chart_dicts(api):
+    deck_id = save(api)
+    status, report = api.get(f"/api/analysis/ratings?deck={deck_id}&all_time")
+    assert status == 200
+    from cedh_brain.charts.data import composition_curve, composition_type_bars, ratings_forest
+    expected = [ratings_forest(report["ratings"])]
+    if report.get("composition") and report["composition"].get("rows"):
+        expected += [composition_curve(report["composition"]), composition_type_bars(report["composition"])]
+    assert report["charts"] == json.loads(json.dumps(expected))
+    kinds = [chart["kind"] for chart in report["charts"]]
+    assert kinds[0] == "forest"
+    assert all(chart["ticks"] and chart["table"][0] for chart in report["charts"])

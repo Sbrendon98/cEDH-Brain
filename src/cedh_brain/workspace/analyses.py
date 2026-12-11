@@ -21,6 +21,7 @@ from cedh_brain.field.presentation import COMBO_CREDIT, TOP_DECK_CREDIT, day_tex
 from cedh_brain.field.results import best_lists
 from cedh_brain.field.ratings import card_stats
 from cedh_brain.field.rating_report import NO_RATINGS, rating_report_of, rating_row_dict
+from cedh_brain.charts.data import composition_curve, composition_type_bars, ratings_forest
 from cedh_brain.field.summary import summarize_commanders
 from cedh_brain.field.threat import MAX_COMMANDERS, threat_analysis
 from cedh_brain.importers.spellbook import ImportFailed
@@ -122,6 +123,10 @@ def ratings_payload(
     except CardDataError as error:
         raise data_source_failed(str(error)) from error
     data = report.to_dict()
+    charts = [ratings_forest(data["ratings"])]
+    if data.get("composition") and data["composition"].get("rows"):
+        charts += [composition_curve(data["composition"]), composition_type_bars(data["composition"])]
+    data["charts"] = charts
     problems: list[dict[str, str]] = []
     unavailable = (data.get("associations") or {}).get("combos_unavailable")
     if unavailable:

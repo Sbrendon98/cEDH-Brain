@@ -11,7 +11,7 @@ SECTIONS = ["cards", "legality", "ratings", "insights", "combos", "composition",
 def show(page, text=KINNAN_TEXT):
     page.fill("#source", text)
     page.click("text=Show statistics")
-    page.wait_for_selector("#sec-ratings table")
+    page.wait_for_selector("#sec-ratings > table")
     page.wait_for_selector("#sec-mana table")
 
 
@@ -91,13 +91,13 @@ def test_the_window_filter_changes_the_bar_and_the_numbers_together(page):
     wide = field_decks(page)
     page.select_option("#f-window", "30")
     page.wait_for_function("document.querySelector('#bar-window')?.innerText.includes('last 30 days')")
-    page.wait_for_selector("#sec-ratings table")
+    page.wait_for_selector("#sec-ratings > table")
     narrow = field_decks(page)
     assert narrow < wide
     assert f"{narrow} decks (counted)" in page.inner_text("#bar")
     page.select_option("#f-window", "null")
     page.wait_for_function("document.querySelector('#bar-window')?.innerText.includes('all time')")
-    page.wait_for_selector("#sec-ratings table")
+    page.wait_for_selector("#sec-ratings > table")
     assert field_decks(page) >= wide
     page.select_option("#f-size", "50")
     page.wait_for_function("document.querySelector('#bar-window')?.innerText.includes('50+ players')")
@@ -145,7 +145,7 @@ def test_a_deck_without_a_commander_gets_a_clear_message_in_place_of_a_report(pa
 def test_a_reload_of_a_preview_keeps_the_deck_and_a_vanished_one_says_so(page):
     show(page)
     page.reload()
-    page.wait_for_selector("#sec-ratings table")
+    page.wait_for_selector("#sec-ratings > table")
     page.evaluate("sessionStorage.clear()")
     page.reload()
     page.wait_for_selector("#app .error")
