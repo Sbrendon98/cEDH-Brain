@@ -89,7 +89,18 @@ def test_swap_and_quantity_edit(page):
 def test_search_shows_the_field_play_rate_and_prefix_matches_first(page):
     deck_id = save_deck(page)
     open_edit(page, deck_id)
-    before = len(page.requests)  # card images may load anywhere; the search itself must ask no card site
+    # Card images may still be loading from the deck screen; let the request stream go quiet so the
+    # assertion below sees exactly what the search itself asks for.
+    quiet, previous = 0, len(page.requests)
+    for _ in range(20):
+        page.wait_for_timeout(500)
+        if len(page.requests) == previous:
+            quiet += 1
+            if quiet >= 2:
+                break
+        else:
+            quiet, previous = 0, len(page.requests)
+    before = len(page.requests)  # the search itself must ask no card site
     page.fill("#search", "sol")
     page.wait_for_selector("#hits li")
     first = page.locator("#hits li").first.inner_text()

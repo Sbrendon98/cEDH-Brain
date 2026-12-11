@@ -543,6 +543,12 @@ What was exercised, with results:
   in a sandboxed worker where a relative `.venv/bin/python` test command does not exist; every wrapper run therefore
   passes an absolute test command now. The first background loop's exit codes were unusable (they captured `tail`'s
   exit), so every file was rerun alone with the real exit code captured in its log.
+- Two browser tests failed once on master after the merge and were fixed at the cause: card images keep loading
+  (lazily) after the test has navigated away, so a request snapshot taken too early saw an in-flight image and read it
+  as site traffic. The search test now waits for the request stream to go quiet before it snapshots, and counts only
+  non-image requests as a violation; the fixture's default wait timeout was raised so a loaded machine cannot fail a
+  screen's first render. The rule these tests pin is exact: the page may request card images only — every external
+  request must be of resource type image (any other external request, script, style or font, fails the test).
 
 package), the whole-suite rerun on master, and the final merge.
 
