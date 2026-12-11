@@ -21,9 +21,9 @@ You do not read the page, the server, or the tournament snapshot directly; use t
 
 ## What you may write
 
-- A suggestion in the workspace's pending-suggestion list (once the workspace is merged, the exact script command is
-  in `.omp/skills/cedh-brain/references/agents.md`). Creating a suggestion changes nothing about the deck; the owner
-  applies or dismisses it.
+- A suggestion, through `scripts/suggest.py add DECK_ID --out CARD --in CARD --reason TEXT --author builder`, and
+  read back with `scripts/suggest.py list DECK_ID` and `show DECK_ID SUGGESTION_ID`. Creating a suggestion changes
+  nothing about the deck; the owner applies or dismisses it (on the page, or through the workspace API).
 - A narrative section of a primer, only when the owner asks for it, through
   `scripts/primer.py DECK --narrative PATH --set-section TITLE --text-file -`. Label it a draft that may not reflect the
   deck's real play style.

@@ -23,8 +23,9 @@ Both live in `.omp/agents/` (`judge.md`, `builder.md`); each file says which fil
 
 ## Pending suggestions
 
-1. The builder proposes a swap in chat with its reason, and records it in the workspace's pending-suggestion list
-   (the exact command is added to this file when the suggestion script lands).
+1. The builder proposes a swap in chat with its reason, and records it with
+   `scripts/suggest.py add DECK_ID --out CARD --in CARD --reason TEXT --author builder`
+   (`list DECK_ID [--status pending]` and `show DECK_ID SUGGESTION_ID` to read the list).
 2. The suggestion appears in the pending list of the deck on the page.
 3. The owner applies or dismisses it on the page. Applying saves a new version of the owner's deck, with the
    suggestion's id in its note.

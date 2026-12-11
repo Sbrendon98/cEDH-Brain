@@ -104,13 +104,40 @@ def _rows_naming_a_script():
                     yield path.name, line, names
 
 
+SUBCOMMANDS = re.compile(r"\{([a-z_,]+)\}")
+
+
+def _helps(names: list[str], line: str) -> dict[str, str]:
+    """Each named script's --help, plus the help of every subcommand the row calls."""
+    helps: dict[str, str] = {}
+    for name in names:
+        top = helps.setdefault(name, help_text(name))
+        match = SUBCOMMANDS.search(top)
+        known = set(match.group(1).split(",")) if match else set()
+        for raw in line.split():
+            word = raw.strip("`[];")
+            if word in known and f"{name} {word}" not in helps:
+                helps[f"{name} {word}"] = _sub_help(name, word)
+    return helps
+
+
+def _sub_help(name: str, subcommand: str) -> str:
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / f"{name}.py"), subcommand, "--help"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    return result.stdout
+
+
 def test_every_flag_in_a_routing_row_exists_in_a_script_it_names():
     failures = []
-    helps: dict[str, str] = {}
     for source, line, names in _rows_naming_a_script():
+        helps = _helps(names, line)
         for flag in FLAG.findall(line):
-            known = [name for name in names if flag in helps.setdefault(name, help_text(name))]
-            if not known:
+            if not any(flag in text for text in helps.values()):
                 failures.append((source, flag, names))
     assert failures == []
 
