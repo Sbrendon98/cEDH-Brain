@@ -99,8 +99,11 @@ def _curve_label(value: int) -> str:
 
 
 def _rows(compositions: list[Composition], deck: Composition) -> tuple[Spread, ...]:
+    # the Lands row carries the Land type's count (every land counts as Lands), so the Land type gets no row of its own
     rows = [
-        _spread(name, [c.types.get(name, 0) for c in compositions], deck.types.get(name, 0)) for name in CARD_TYPES
+        _spread(name, [c.types.get(name, 0) for c in compositions], deck.types.get(name, 0))
+        for name in CARD_TYPES
+        if name != "Land"
     ]
     rows.append(_spread("Lands", [c.lands for c in compositions], deck.lands))
     rows.append(_spread("Nonlands", [c.nonlands for c in compositions], deck.nonlands))

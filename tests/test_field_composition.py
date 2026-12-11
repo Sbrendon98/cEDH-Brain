@@ -96,7 +96,7 @@ def test_the_field_rows_cover_every_card_type_lands_nonlands_and_the_curve_bucke
 
     rows = rows_by_label(field_composition(field, composition(resolved_deck()), library))
 
-    assert {"Creature", "Artifact", "Land", "Sorcery", "Lands", "Nonlands", "Nonland mana value"} <= rows.keys()
+    assert {"Creature", "Artifact", "Sorcery", "Lands", "Nonlands", "Nonland mana value"} <= rows.keys()
     curve_labels = [label for label in rows if label.startswith("Mana value")]
     assert curve_labels == [f"Mana value {value}" for value in range(7)] + ["Mana value 7+"]
 
@@ -249,3 +249,12 @@ def test_a_spread_of_one_deck_gives_no_position():
     row = rows_by_label(field_composition(field, deck_with_lands(40), library_of()))["Lands"]
 
     assert (row.decks, row.mean, row.deck, row.position) == (1, 30, 40, None)
+
+
+def test_the_rows_have_unique_labels_and_the_land_type_is_not_repeated_beside_the_lands_row():
+    field, library = five_deck_field()
+
+    labels = [row.label for row in field_composition(field, composition(resolved_deck()), library).rows]
+
+    assert len(labels) == len(set(labels))
+    assert "Land" not in labels
