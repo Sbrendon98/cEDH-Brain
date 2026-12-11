@@ -376,7 +376,11 @@ def card_payload(
         ),
         "card": card_dict(found, name),
         "usage": rating_row_dict(stat) if stat is not None else None,
-        "usage_reason": None if stat is not None else "no field decks for this commander in the window",
+        "usage_reason": (
+            None if stat is not None
+            else "no field decks for this commander in the window" if not field
+            else "the commanders have no card row in their own field"
+        ),
     }
 
 

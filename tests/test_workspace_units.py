@@ -261,3 +261,17 @@ def test_deck_combos_do_not_refresh_the_combo_cache(tmp_path):
         Filters(180),
     )
     assert json_module.dumps(payload)
+
+
+def test_a_commander_asked_as_a_card_says_why_it_has_no_usage_row(tmp_path):
+    from cedh_brain.importers.load import load_deck
+    from cedh_brain.workspace.analyses import card_payload
+    from cedh_brain.workspace.refs import Filters
+    from tests.workspace_support import KINNAN_TEXT
+    deck = load_deck(KINNAN_TEXT)
+    payload = card_payload(deck, "Kinnan, Bonder Prodigy", snapshot(tmp_path), Store(), Filters(180))
+    assert payload["usage"] is None
+    assert payload["provenance"]["fields"] == [{"commander": "Kinnan, Bonder Prodigy", "decks": payload["provenance"]["fields"][0]["decks"]}]
+    assert payload["provenance"]["fields"][0]["decks"] > 0
+    assert "commander" in payload["usage_reason"]
+    assert payload["usage_reason"] != "no field decks for this commander in the window"
