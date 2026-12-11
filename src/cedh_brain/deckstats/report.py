@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from cedh_brain.cards.resolve import ResolvedDeck, resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import CREDIT as COMBO_CREDIT
-from cedh_brain.combos import Combo, ComboReport, UnexpectedComboResponse, find_combos
+from cedh_brain.combos import Combo, ComboReport, load_combos
 from cedh_brain.deckstats.composition import Composition, composition
 from cedh_brain.deckstats.hands import (
     COLOR_RULE,
@@ -40,7 +40,6 @@ from cedh_brain.deckstats.tags import (
 )
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.importers.load import load_deck
-from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import LegalityWarning, legality_warnings
 
 CARD_CREDIT = "Card data from Scryfall"
@@ -48,10 +47,6 @@ EDHTOP16_CREDIT = "Deck list from EDHTop16"
 MOXFIELD_CREDIT = "Deck list from Moxfield (through Commander Spellbook)"
 ARCHIDEKT_CREDIT = "Deck list from Archidekt (through Commander Spellbook)"
 NO_MAIN_DECK = "n/a (no cards in the main deck)"
-NO_COMMANDER = (
-    "no commander was found in the deck list (put it under a Commander heading or on its own line), "
-    "so Commander Spellbook was not asked"
-)
 ACCESS_TURNS = (1, 2, 3)
 _MISSING_TAIL = "left out of the exact counts, but counted in the hand-odds library"
 ALMOST_LISTED = 10
@@ -518,15 +513,6 @@ def _to_dict(report: DeckReport) -> dict:
 # Assembly
 
 
-def _load_combos(deck, combo_cache: Path, fetch, refresh: bool) -> tuple[ComboReport | None, str | None]:
-    if not deck.commanders:
-        return None, NO_COMMANDER
-    try:
-        return find_combos(deck, combo_cache, fetch, refresh), None
-    except (ImportFailed, UnexpectedComboResponse) as error:
-        return None, str(error)
-
-
 def _accesses(resolved: ResolvedDeck) -> tuple[ColorAccess, ...]:
     found = (
         color_access(resolved, color, turn, on_the_play=True)
@@ -565,7 +551,7 @@ def deck_report(
     resolved = resolve_deck(deck, store)
     comp = composition(resolved)
     tags = tag_summary(resolved)
-    combos, unavailable = _load_combos(deck, combo_cache, fetch, refresh_combos)
+    combos, unavailable = load_combos(deck, combo_cache, fetch, refresh_combos)
     facts = profile_facts(resolved, tags, NO_COMBOS if combos is None else combos, comp)
     return DeckReport(
         resolved=resolved,
