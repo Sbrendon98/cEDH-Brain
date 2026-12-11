@@ -271,7 +271,7 @@ def test_an_empty_field_gives_no_stats_and_requested_cards_have_none():
     empty = field_of([])
     assert card_stats(empty) == {}
     stats = card_stats(empty, ["A"])
-    assert stats["A"].decks_with == 0 and stats["A"].play_rate == 0.0 and stats["A"].rating == "Not enough data"
+    assert stats["A"].decks_with == 0 and stats["A"].play_rate is None and stats["A"].rating == "Not enough data"
 
 
 @pytest.fixture(scope="module")

@@ -50,7 +50,7 @@ class CardStat:
     name: str
     decks_with: int
     decks_without: int
-    play_rate: float
+    play_rate: float | None  # None without decks in the field: no deck says nothing about a card's play rate
     games_with: int
     games_without: int
     win_rate_with: float | None
@@ -261,7 +261,7 @@ def _stat(
         name=name,
         decks_with=measure.decks_with,
         decks_without=size - measure.decks_with,
-        play_rate=measure.decks_with / size if size else 0.0,
+        play_rate=measure.decks_with / size if size else None,
         games_with=measure.games_with,
         games_without=measure.games_without,
         win_rate_with=_value(measure.win, "with_"),
