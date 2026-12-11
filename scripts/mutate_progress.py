@@ -45,19 +45,45 @@ NO_TOOL_NOTE = "docs/recon/2026-12-11-mutator-tool-setup.md"
 PROBE_FILE = "src/cedh_brain/commanders.py"
 
 
+def main_root(start: Path) -> Path:
+    """First ancestor of start whose `.git` is a directory: the main checkout.
+
+    A linked worktree's `.git` is a file, so the walk continues past it to
+    the main checkout, where the working `.tools` copy lives. Without such
+    an ancestor the starting directory is the whole scope.
+    """
+
+    for candidate in [start, *start.parents]:
+        if (candidate / ".git").is_dir():
+            return candidate
+    return start
+
+
+@functools.lru_cache(maxsize=None)
+def _cached_main_root(start: str) -> str:
+    return str(main_root(Path(start)))
+
+
 def default_mutator(
-    start: Path | None = None, probe: Callable[[str], bool] | None = None
+    start: Path | None = None,
+    probe: Callable[[str], bool] | None = None,
+    root_resolver: Callable[[Path], Path] | None = None,
 ) -> str | None:
     """Nearest .tools/mutator/mutator whose quick --scan probe succeeds.
 
     A worktree copy can exist and be runnable while its environment is
     broken, so a candidate is only chosen when the probe passes. The walk
-    up the tree reaches the main repository's copy as the last candidate.
+    stops after the first ancestor whose `.git` is a directory (the main
+    checkout; a linked worktree's `.git` is a file), so a stray
+    `.tools/mutator` above the repository is never picked.
     """
 
     start = Path(start) if start is not None else Path(__file__).resolve().parents[1]
     probe = probe or _probe_tool
-    for candidate in [start, *start.parents]:
+    root = (root_resolver or (lambda p: Path(_cached_main_root(str(p)))))(start)
+    chain = [start, *start.parents]
+    chain = chain[: chain.index(root) + 1] if root in chain else chain[:1]
+    for candidate in chain:
         path = candidate / ".tools" / "mutator" / "mutator"
         if path.is_file() and os.access(path, os.X_OK) and probe(str(path)):
             return str(path)
