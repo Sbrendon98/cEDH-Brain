@@ -76,6 +76,7 @@ def test_field_means_and_middle_halves_are_exact_on_known_decks():
 
     rows = rows_by_label(result)
     assert (result.decks, result.compared, result.unresolved, result.reason) == (5, 5, (), None)
+    assert len(library.calls) == 1
     assert (rows["Lands"].mean, rows["Lands"].lower, rows["Lands"].upper) == (35, 34, 36)
     assert rows["Lands"].decks == 5
     assert (rows["Nonlands"].mean, rows["Nonlands"].lower, rows["Nonlands"].upper) == (4, 3, 5)
@@ -161,9 +162,11 @@ def test_an_empty_field_reports_no_comparison_and_the_reason():
 def test_a_field_entry_without_a_list_counts_toward_the_field_but_is_not_compared():
     field = field_of(field_entry("t0", [SOL_RING], 30), field_entry("t1", [SOL_RING], None))
 
-    result = field_composition(field, composition(resolved_deck()), library_of())
+    library = library_of()
+    result = field_composition(field, composition(resolved_deck()), library)
 
     assert (result.decks, result.compared, result.without_list) == (2, 1, 1)
+    assert library.calls == [[SOL_RING]]
     assert rows_by_label(result)["Lands"].mean == 30
 
 
