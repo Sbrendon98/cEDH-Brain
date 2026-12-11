@@ -127,3 +127,17 @@ def kinnan_field(decks):
 def test_the_composition_needs_the_thirty_decks_a_rating_needs(tmp_path, decks, expected):
     report = rating_report(RATED_TEXT, kinnan_field(decks), EverythingStore(), tmp_path / "combos", combo_fetch, since_days=None)
     assert (report.against_field is not None) is expected
+
+
+def test_the_section_says_the_position_words_describe_and_do_not_advise(tmp_path):
+    lines = section(report_with(EverythingStore(), tmp_path), "Composition against the field")
+    assert "position words: above, inside or below describe where this deck sits against the field; they are not advice" in lines
+
+
+@pytest.mark.parametrize(
+    ("since_days", "window"),
+    [(180, "window: 2026-06-13 to 2026-12-09 (180 days, exact)"), (None, "window: 2026-06-13 to 2026-12-09 (all time, exact)")],
+)
+def test_the_rating_report_window_line_is_unchanged(tmp_path, since_days, window):
+    report = rating_report(RATED_TEXT, Snapshot(SAMPLE), EverythingStore(), tmp_path / "combos", combo_fetch, since_days=since_days)
+    assert window in section(report, "Field")

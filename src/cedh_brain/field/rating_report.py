@@ -279,6 +279,7 @@ def composition_lines(result: FieldComposition | None, field_decks: int) -> list
         return [f"not enough data ({field_decks} decks)"]
     head = [
         result.rule,
+        "position words: above, inside or below describe where this deck sits against the field; they are not advice",
         f"{result.compared} of {result.decks} decks compared (counted); {result.without_list} with no list (counted)",
     ]
     own = _names_line("own deck's unresolved cards", result.own_missing)
