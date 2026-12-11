@@ -24,6 +24,8 @@ FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE = FIXTURES / "field" / "kinnan-sample.jsonl.gz"
 PAIRS = FIXTURES / "field" / "pairs-sample.jsonl.gz"
 COMBOS = FIXTURES / "spellbook" / "find-my-combos-kinnan-pool.json"
+DECK_COMBOS = FIXTURES / "spellbook" / "find-my-combos-kinnan.json"
+POOL_SIZE = 200  # a deck lists about a hundred cards; the pool request lists every pool card (471 saved)
 NOW = 1_800_000_000
 RATED_TEXT = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n1 Mana Vault\n1 Sol Ring\n2 Forest\n1 Island\n"
 PAIR_TEXT = (
@@ -33,7 +35,7 @@ PAIR_TEXT = (
 
 def combo_fetch(url, headers, body=None):
     assert "commanderspellbook" in url
-    return COMBOS.read_bytes()
+    return COMBOS.read_bytes() if len(json.loads(body)["main"]) > POOL_SIZE else DECK_COMBOS.read_bytes()
 
 
 def failing_fetch(url, headers, body=None):
@@ -52,7 +54,7 @@ def tmp_paths(tmp_path):
     return tmp_path
 
 
-def test_the_five_sections_come_in_order_with_their_bases(tmp_paths):
+def test_the_sections_come_in_order_with_their_bases(tmp_paths):
     report = report_of(tmp_path=tmp_paths)
     sections = report.sections()
     assert [title for title, _, _ in sections] == [
@@ -61,8 +63,9 @@ def test_the_five_sections_come_in_order_with_their_bases(tmp_paths):
         "Card ratings",
         "Insights",
         "Associations",
+        "Combos against the field",
     ]
-    assert [basis for _, basis, _ in sections] == ["exact", "counted", "estimate", "estimate", "estimate"]
+    assert [basis for _, basis, _ in sections] == ["exact", "counted", "estimate", "estimate", "estimate", "estimate"]
     field_lines = sections[0][2]
     assert any(line.startswith("commander: Kinnan, Bonder Prodigy") for line in field_lines)
     assert any(line.startswith("decks: 289 (exact)") for line in field_lines)
@@ -120,7 +123,7 @@ def test_the_rule_texts_and_credits_are_shown(tmp_paths):
 def test_a_failed_combo_request_is_reported_and_the_rest_prints(tmp_paths):
     report = report_of(fetch=failing_fetch, tmp_path=tmp_paths)
     sections = report.sections()
-    assert len(sections) == 5
+    assert len(sections) == 6
     associations = "\n".join(sections[4][2])
     assert "Combos unavailable: " in associations and "card pairs:" in associations
     assert report.combos is None and report.combos_unavailable
@@ -467,8 +470,9 @@ def test_refresh_combos_defaults_to_false_and_reuses_the_cache(tmp_paths):
         return COMBOS.read_bytes()
 
     report_of(fetch=fetch, tmp_path=tmp_paths)
+    first = len(calls)
     report_of(fetch=fetch, tmp_path=tmp_paths)
-    assert len(calls) == 1
+    assert first == 2 and len(calls) == first  # the deck's request and the field's pool request, then none
 
 
 def test_a_thirty_deck_field_still_runs_the_association_families(tmp_paths):

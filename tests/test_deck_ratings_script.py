@@ -5,14 +5,9 @@ import pytest
 
 from scripts import deck_ratings as script
 from tests.test_deck_report import TEXT, small_store
-from tests.test_rating_report import COMBOS, SAMPLE
+from tests.test_rating_report import SAMPLE, combo_fetch
 
 TYMNA_TEXT = "// Commander\n1 Tymna the Weaver\n// Main\n1 Sol Ring\n1 Forest\n"
-
-
-def combo_fetch(url, headers, body=None):
-    assert "commanderspellbook" in url
-    return COMBOS.read_bytes()
 
 
 @pytest.fixture(autouse=True)
@@ -55,7 +50,7 @@ def test_an_empty_deck_exits_one(tmp_path, capsys):
     assert "no cards found" in capsys.readouterr().err
 
 
-def test_a_normal_run_prints_the_five_sections_and_credits(tmp_path, capsys):
+def test_a_normal_run_prints_the_six_sections_and_credits(tmp_path, capsys):
     store_snapshot(tmp_path)
     path = deck_file(tmp_path, TEXT)
     assert script.main([str(path)]) == 0
@@ -67,6 +62,7 @@ def test_a_normal_run_prints_the_five_sections_and_credits(tmp_path, capsys):
         "== Card ratings [estimate] ==",
         "== Insights [estimate] ==",
         "== Associations [estimate] ==",
+        "== Combos against the field [estimate] ==",
     ]
     assert "Data provided by TopDeck.gg" in out
     assert "Combos from Commander Spellbook" in out
