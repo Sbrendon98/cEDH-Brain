@@ -14,8 +14,8 @@ from pathlib import Path
 from cedh_brain.cards.store import CardDataError, CardStore
 from cedh_brain.cli import SourceError, read_source
 from cedh_brain.config import data_dir, snapshot_path
-from cedh_brain.deckstats.report import deck_report
-from cedh_brain.field.rating_report import rating_report
+from cedh_brain.deckstats.report import deck_report_of
+from cedh_brain.field.rating_report import rating_report_of
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
@@ -29,7 +29,12 @@ from cedh_brain.primer import (
     write_narrative,
 )
 from cedh_brain.snapshot import Snapshot
+from cedh_brain.store.decks import DeckStore
 from cedh_brain.windows import positive_int
+
+
+def deck_store() -> DeckStore:
+    return DeckStore(data_dir() / "decks")
 
 FETCH = default_fetch
 NO_SNAPSHOT = "no snapshot at {path}; run scripts/topdeck_fetch.py first"
@@ -40,11 +45,29 @@ NO_COMMANDER = "no commander"
 
 @dataclass(frozen=True)
 class Args:
-    source: str
+    source: str | None
+    deck_id: str | None
+    version: int | None
     narrative: Path | None
     since_days: int | None
     min_players: int | None
     refresh_combos: bool
+
+
+@dataclass(frozen=True)
+class Loaded:
+    deck: object
+    source: str
+    version: int | None
+
+
+def _load(args: Args) -> Loaded:
+    """A saved deck by id and version, or a deck from a link, a file or standard input."""
+    if args.deck_id is not None:
+        version = deck_store().load(args.deck_id, args.version)
+        return Loaded(version.deck, f"saved deck {args.deck_id} version {version.number}", version.number)
+    source = read_source(args.source)
+    return Loaded(load_deck(source, FETCH), "standard input" if args.source == "-" else args.source, None)
 
 
 def make_store() -> CardStore:
@@ -53,7 +76,11 @@ def make_store() -> CardStore:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", help="a deck link, a path to a text file, or - for text on standard input")
+    parser.add_argument(
+        "source", nargs="?", help="a deck link, a path to a text file, or - for text on standard input"
+    )
+    parser.add_argument("--deck-id", metavar="ID", help="a saved deck to prime instead of a source")
+    parser.add_argument("--version", type=positive_int, metavar="N", help="which saved version (default: the latest)")
     window = parser.add_mutually_exclusive_group()
     window.add_argument("--since-days", type=positive_int, default=180, help="field window before the newest saved tournament")
     window.add_argument("--all-time", action="store_true", help="no window: every saved tournament")
@@ -65,14 +92,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _reports(args: Args, source: str):
+def _reports(args: Args, deck):
     snapshot = snapshot_path()
     if not snapshot.exists():
         raise SourceError(NO_SNAPSHOT.format(path=snapshot))
     combos = data_dir() / "combos"
-    deck_part = deck_report(source, make_store(), combos, FETCH, args.refresh_combos)
-    rating_part = rating_report(
-        source,
+    deck_part = deck_report_of(deck, make_store(), combos, FETCH, args.refresh_combos)
+    rating_part = rating_report_of(
+        deck,
         Snapshot(snapshot),
         make_store(),
         combos,
@@ -85,10 +112,10 @@ def _reports(args: Args, source: str):
 
 
 def _build(args: Args) -> str:
-    source = read_source(args.source)
-    deck = load_deck(source, FETCH)
+    loaded = _load(args)
+    deck, source, version = loaded.deck, loaded.source, loaded.version
     fingerprint = deck_fingerprint(deck)
-    deck_part, rating_part = _reports(args, source)
+    deck_part, rating_part = _reports(args, deck)
     credits = tuple(dict.fromkeys([*deck_part.credits, *rating_part.credits]))
     sections = tuple(
         (title, basis, tuple(lines)) for title, basis, lines in [*deck_part.sections(), *rating_part.sections()]
@@ -96,9 +123,9 @@ def _build(args: Args) -> str:
     narrative = tuple(read_narrative(args.narrative)) if args.narrative else ()
     primer = Primer(
         title=" / ".join(entry.name for entry in deck.commanders) or NO_COMMANDER,
-        source="standard input" if args.source == "-" else args.source,
+        source=source,
         fingerprint=fingerprint,
-        version=None,
+        version=version,
         generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         sections=sections,
         credits=credits,
@@ -113,12 +140,13 @@ def _set_section(args: Args, title: str, text_file: str) -> str:
     text = sys.stdin.read() if text_file == "-" else Path(text_file).read_text(encoding="utf-8")
     if not text.strip():
         raise SourceError(NO_TEXT)
-    fingerprint = deck_fingerprint(load_deck(read_source(args.source), FETCH))
+    loaded = _load(args)
+    fingerprint = deck_fingerprint(loaded.deck)
     section = NarrativeSection(
         title=title,
         text=text.strip(),
         fingerprint=fingerprint,
-        version=None,
+        version=loaded.version,
         written_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
     )
     write_narrative(args.narrative, section)
@@ -130,8 +158,12 @@ def main(argv: list[str] | None = None) -> int:
     raw = parser.parse_args(argv)
     if raw.text_file is not None and raw.set_section is None:
         parser.error("--text-file needs --set-section TITLE")
+    if raw.source is None and raw.deck_id is None:
+        parser.error("give a deck source or --deck-id ID")
     args = Args(
         source=raw.source,
+        deck_id=raw.deck_id,
+        version=raw.version,
         narrative=raw.narrative,
         since_days=None if raw.all_time else raw.since_days,
         min_players=raw.min_players,

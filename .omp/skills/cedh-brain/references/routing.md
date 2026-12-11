@@ -56,8 +56,8 @@ Notes:
 |---|---|---|
 | Start the local page | `scripts/serve.py [--snapshot PATH] [--port N] [--since-days N]` | Long-running: start it only when the owner asks, and say the URL it prints. Binds 127.0.0.1. |
 | Download tournament data | `scripts/topdeck_fetch.py [--days N] [--window-days N] [--out PATH]` | Rate-limited, needs the owner's key. Ask the owner before running it. Never print the key. |
-| Saved primer for a deck | `scripts/primer.py DECK [window flags] [--refresh-combos] [--narrative PATH]` | Calculated sections regenerate on each run; narrative sections are shown marked STALE when the deck changed. See `agents.md`. |
-| Write a narrative section of a primer | `scripts/primer.py DECK --narrative PATH --set-section TITLE --text-file PATH\|-` | The builder agent's only write. Stamps the section with the deck's fingerprint. |
+| Saved primer for a deck | `scripts/primer.py DECK [window flags] [--refresh-combos] [--narrative PATH]` or `scripts/primer.py --deck-id ID [--version N] [...]` | Calculated sections regenerate on each run; narrative sections are shown marked STALE when the deck changed (a saved deck names the version). See `agents.md`. |
+| Write a narrative section of a primer | `scripts/primer.py DECK --narrative PATH --set-section TITLE --text-file PATH\|-` (also with `--deck-id ID`) | The builder agent's only write. Stamps the section with the deck's fingerprint and, for a saved deck, the version. |
 
 | The builder's pending suggestions for a saved deck | `scripts/suggest.py add DECK_ID --out CARD --in CARD --reason TEXT --author builder`; `list DECK_ID [--status pending\|applied\|dismissed\|stale]`; `show DECK_ID SUGGESTION_ID` | one line per suggestion: id, status, base version, out, in, author, reason. Adding one changes nothing about the deck. |
 

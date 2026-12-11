@@ -100,3 +100,28 @@ def test_a_missing_snapshot_exits_one_with_the_message(tmp_path, capsys):
     code, _, err = run([str(path)], capsys)
     assert code == 1
     assert "no snapshot at" in err
+
+
+def test_a_saved_deck_is_primed_from_the_store_with_its_version(snapshot, capsys):
+    import dataclasses
+
+    from cedh_brain.config import data_dir
+    from cedh_brain.store.decks import DeckStore
+    from tests.test_suggestions import Clock, hundred_cards
+
+    store = DeckStore(data_dir() / "decks", clock=Clock())
+    deck_id = store.create("Kinnan", hundred_cards(), source="pasted text").deck_id
+    code, out, _ = run(["--deck-id", deck_id], capsys)
+    assert code == 0
+    assert "saved as version 1" in out
+    narrative = data_dir() / "p.json"
+    text = data_dir() / "s.txt"
+    text.write_text("Compact and fast.", encoding="utf-8")
+    run(["--deck-id", deck_id, "--narrative", str(narrative), "--set-section", SECTION, "--text-file", str(text)], capsys)
+    latest = store.load(deck_id)
+    changed = dataclasses.replace(latest.deck, cards=latest.deck.cards + (latest.deck.cards[-1],))
+    store.save_version(deck_id, changed, note="a second Forest", base_version=1)
+    code, out, _ = run(["--deck-id", deck_id, "--narrative", str(narrative)], capsys)
+    assert code == 0
+    assert "STALE: written for version 1" in out
+    assert "Compact and fast." in out
