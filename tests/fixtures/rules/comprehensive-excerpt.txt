@@ -1,0 +1,16 @@
+Magic: The Gathering Comprehensive Rules
+
+These rules are effective as of November 6, 2026.
+
+704.5. The state-based actions are as follows:
+
+704.5a If a player has 0 or less life, that player loses the game.
+
+704.5b If a player attempted to draw a card from a library with no cards in it since the last time state-based actions were checked, that player loses the game.
+
+704.5c If a player has ten or more poison counters, that player loses the game. Ignore this rule in Two-Headed Giant games; see rule 704.6b instead.
+
+704.5d If a token is in a zone other than the battlefield, it ceases to exist.
+704.5k If two or more permanents have the supertype world, all except the one that has had the world supertype for the shortest amount of time are put into their owners’ graveyards. In the event of a tie for the shortest amount of time, all are put into their owners’ graveyards. This is called the “world rule.”
+
+704.5m If an Aura is attached to an illegal object or player, or is not attached to an object or player, that Aura is put into its owner’s graveyard.

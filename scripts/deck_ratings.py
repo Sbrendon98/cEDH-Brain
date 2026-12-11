@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     window.add_argument("--all-time", action="store_true", help="no window: every saved tournament")
     parser.add_argument("--min-players", type=positive_int, help="only tournaments of at least N players")
     parser.add_argument("--refresh-combos", action="store_true", help="ask Commander Spellbook again")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
     args = parser.parse_args(argv)
     try:
         source = read_source(args.source)
@@ -59,7 +61,10 @@ def main(argv: list[str] | None = None) -> int:
     except CardDataError as error:
         print(f"cannot read card data: {error}", file=sys.stderr)
         return 1
-    print_report(report)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+    else:
+        print_report(report)
     return 0
 
 
