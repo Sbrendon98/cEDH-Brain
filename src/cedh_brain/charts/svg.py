@@ -160,7 +160,9 @@ def _columns(chart: Mapping, width: int, height: int) -> str:
     x0, x1, y_top, y_bottom = LEFT, width - RIGHT, TOP, height - BOTTOM
     to_y = _scale(chart["ticks"], y_bottom, y_top)
     slot = (x1 - x0) / len(chart["x"])
-    zero = to_y(0.0) if chart["ticks"][0] <= 0 <= chart["ticks"][-1] else y_bottom
+    # the bar baseline sits at 0 when the axis holds it, else at the axis bottom; clamped, since every builder's
+    # span includes 0, a value below the axis cannot come up here
+    zero = min(max(to_y(0.0), y_top), y_bottom)
     parts = [_header(chart, width, height)]
     parts += [_line(x0, to_y(t), x1, to_y(t), "#e5e5e5") for t in chart["ticks"]]
     parts += [_text(x0 - 6, to_y(t) + 4, _tick_text(t, chart["unit"]), anchor="end", size=10) for t in chart["ticks"]]
