@@ -9,9 +9,7 @@ plan 3 errors are caught, so an internal bug propagates.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
 from cedh_brain.cards.resolve import resolve_deck
@@ -23,6 +21,7 @@ from cedh_brain.field.associations import Build, builds, card_pairs, combo_assoc
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
 from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
+from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT, day_text, round_value
 from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, points, rate_deck, rules_text
 from cedh_brain.field.safeguards import FamilyResult
 from cedh_brain.importers.load import load_deck
@@ -30,22 +29,10 @@ from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import legality_warnings
 from cedh_brain.snapshot import Snapshot
 
-TOP_DECK_CREDIT = "Data provided by TopDeck.gg"
-COMBO_CREDIT = "Combos from Commander Spellbook"
-CARD_CREDIT = "Card data from Scryfall"
 WEAK_FIELD = 100
 NO_RATINGS = 30
 WORDING = "associated with, not caused by"
 PAIR_LIMIT = 10
-
-
-def _day(seconds: int | None) -> str | None:
-    return None if seconds is None else datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%d")
-
-
-def _round(value: float | None) -> float | None:
-    """Four significant figures; None stays a JSON null."""
-    return None if value is None else float(f"{value:.4g}")
 
 
 def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
@@ -80,7 +67,7 @@ class RatingReport:
         if self.field.snapshot_span is not None:
             start, end = self.field.snapshot_span
             days = "all time" if self.since_days is None else f"{self.since_days} days"
-            lines.append(f"window: {_day(start)} to {_day(end)} ({days}{self._players_text()}, exact)")
+            lines.append(f"window: {day_text(start)} to {day_text(end)} ({days}{self._players_text()}, exact)")
         if not self.field:
             period = "over all time" if self.since_days is None else f"in the last {self.since_days} days"
             lines.append(f"no field data for {self.commander} {period}{self._players_text()} (0 decks)")
@@ -274,13 +261,13 @@ def _delta_dict(delta) -> dict | None:
     if delta is None:
         return None
     return {
-        "raw": _round(delta.raw),
-        "se": _round(delta.se),
-        "shrunk": _round(delta.shrunk),
-        "low": _round(delta.low),
-        "high": _round(delta.high),
-        "tau2": _round(delta.tau2),
-        "factor": _round(delta.factor),
+        "raw": round_value(delta.raw),
+        "se": round_value(delta.se),
+        "shrunk": round_value(delta.shrunk),
+        "low": round_value(delta.low),
+        "high": round_value(delta.high),
+        "tau2": round_value(delta.tau2),
+        "factor": round_value(delta.factor),
         "reason": delta.reason,
     }
 
@@ -288,10 +275,10 @@ def _delta_dict(delta) -> dict | None:
 def _finding_dict(finding) -> dict:
     return {
         "label": finding.label,
-        "estimate": _round(finding.estimate),
-        "interval": [_round(finding.interval[0]), _round(finding.interval[1])],
-        "p_discovery": _round(finding.p_discovery),
-        "p_confirmation": _round(finding.p_confirmation),
+        "estimate": round_value(finding.estimate),
+        "interval": [round_value(finding.interval[0]), round_value(finding.interval[1])],
+        "p_discovery": round_value(finding.p_discovery),
+        "p_confirmation": round_value(finding.p_confirmation),
         "passed_discovery": finding.passed_discovery,
         "confirmed": finding.confirmed,
         "n_discovery": finding.n_discovery,
@@ -313,7 +300,7 @@ def _pair_family_dict(report: RatingReport) -> dict | None:
         entry["log_odds"] = entry["estimate"]
         entry.update(
             {
-                "lift": _round(row.lift) if row else None,
+                "lift": round_value(row.lift) if row else None,
                 "both": row.both if row else None,
                 "only_first": row.only_a if row else None,
                 "only_second": row.only_b if row else None,
@@ -338,7 +325,7 @@ def _combo_family_dict(report: RatingReport) -> dict | None:
         entry.update(
             {
                 "decks_running": detail.decks_running if detail else None,
-                "share_of_field": _round(detail.share) if detail else None,
+                "share_of_field": round_value(detail.share) if detail else None,
                 "deck_runs_it": bool(detail and set(detail.pieces) <= deck),
             }
         )
@@ -365,7 +352,7 @@ def _family_dict(result: FamilyResult | None) -> dict | None:
 def _insight_dict(item) -> dict:
     return {
         "name": item.name,
-        "play_rate": _round(item.play_rate),
+        "play_rate": round_value(item.play_rate),
         "decks_with": item.decks_with,
         "win_delta": _delta_dict(item.win_delta),
         "reason": item.reason,
@@ -377,12 +364,12 @@ def _build_dict(build: Build) -> dict:
         "label": build.label,
         "index": build.index,
         "decks": build.decks,
-        "share_of_field": _round(build.share_of_field),
+        "share_of_field": round_value(build.share_of_field),
         "defining_cards": list(build.defining_cards),
-        "win_rate": _round(build.win_rate.value),
-        "win_interval": [_round(value) for value in build.win_interval] if build.win_interval else None,
-        "conversion_rate": _round(build.conversion_rate.value),
-        "conversion_interval": [_round(value) for value in build.conversion_interval]
+        "win_rate": round_value(build.win_rate.value),
+        "win_interval": [round_value(value) for value in build.win_interval] if build.win_interval else None,
+        "conversion_rate": round_value(build.conversion_rate.value),
+        "conversion_interval": [round_value(value) for value in build.conversion_interval]
         if build.conversion_interval
         else None,
         "games": build.games,
@@ -404,7 +391,7 @@ def _to_dict(report: RatingReport) -> dict:
     return {
         "commander": report.commander,
         "since_days": report.since_days,
-        "window": {"start": _day(start), "end": _day(end)},
+        "window": {"start": day_text(start), "end": day_text(end)},
         "field": {
             "min_players": field.min_players,
             "decks": len(field),
@@ -427,13 +414,13 @@ def _to_dict(report: RatingReport) -> dict:
                 "name": stat.name,
                 "decks_with": stat.decks_with,
                 "decks_without": stat.decks_without,
-                "play_rate": _round(stat.play_rate),
+                "play_rate": round_value(stat.play_rate),
                 "games_with": stat.games_with,
                 "games_without": stat.games_without,
-                "win_rate_with": _round(stat.win_rate_with),
-                "win_rate_without": _round(stat.win_rate_without),
-                "cut_with": _round(stat.cut_with),
-                "cut_without": _round(stat.cut_without),
+                "win_rate_with": round_value(stat.win_rate_with),
+                "win_rate_without": round_value(stat.win_rate_without),
+                "cut_with": round_value(stat.cut_with),
+                "cut_without": round_value(stat.cut_without),
                 "win_delta": _delta_dict(stat.win_delta),
                 "cut_delta": _delta_dict(stat.cut_delta),
                 "rating": stat.rating,
@@ -459,7 +446,7 @@ def _to_dict(report: RatingReport) -> dict:
             "combos_unavailable": report.combos_unavailable,
             "builds": [_build_dict(build) for build in report.builds],
             "closest_build": closest.label if closest else None,
-            "closest_similarity": _round(similarity),
+            "closest_similarity": round_value(similarity),
         },
         "credits": list(report.credits),
     }
