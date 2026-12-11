@@ -1,0 +1,241 @@
+"use strict";
+/* The page's plumbing: DOM helpers, the JSON API client, number formatting with labels, the top bar and the router.
+   Every number shown comes from an API response; nothing here computes a statistic. */
+const App = (() => {
+  const app = { screens: {}, filters: loadFilters(), prov: null, summary: null, flash: null, flashError: null };
+  const main = () => document.getElementById("app");
+
+  /* ---- DOM ---- */
+  function h(tag, attrs, ...children) {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value === false || value === null || value === undefined) continue;
+      if (key === "onclick" || key === "onchange" || key === "oninput" || key === "onsubmit") node[key] = value;
+      else node.setAttribute(key, value === true ? "" : String(value));
+    }
+    for (const child of children.flat()) {
+      if (child === null || child === undefined || child === false) continue;
+      node.append(child.nodeType ? child : document.createTextNode(String(child)));
+    }
+    return node;
+  }
+
+  /* ---- API ---- */
+  class ApiFail extends Error {
+    constructor(status, error, detail) {
+      super(detail ? `${error}: ${detail}` : error);
+      this.status = status; this.error = error; this.detail = detail;
+    }
+  }
+
+  async function api(method, path, body) {
+    const options = { method, headers: {} };
+    if (method !== "GET") {
+      options.headers["Content-Type"] = "application/json";
+      options.body = JSON.stringify(body || {});
+    }
+    let response;
+    try { response = await fetch(path, options); }
+    catch (error) { throw new ApiFail(0, "cannot reach the local server", "is scripts/serve.py still running?"); }
+    let data = null;
+    try { data = await response.json(); } catch (error) { /* an empty or non-JSON body */ }
+    if (!response.ok) throw new ApiFail(response.status, (data && data.error) || "request failed", (data && data.detail) || "");
+    return data;
+  }
+  const get = path => api("GET", path);
+  const post = (path, body) => api("POST", path, body);
+
+  function filterQuery() {
+    const parts = [];
+    if (app.filters.since_days === null) parts.push("all_time");
+    else parts.push(`since_days=${app.filters.since_days}`);
+    if (app.filters.min_players) parts.push(`min_players=${app.filters.min_players}`);
+    return parts.join("&");
+  }
+  const enc = encodeURIComponent;
+
+  function loadFilters() {
+    const fallback = { since_days: 180, min_players: null };
+    try {
+      const saved = JSON.parse(localStorage.getItem("cedh.filters"));
+      if (saved && (saved.since_days === null || Number.isInteger(saved.since_days))) return { ...fallback, ...saved };
+    } catch (error) { /* ignore a damaged value */ }
+    return fallback;
+  }
+
+  /* ---- numbers with their labels ---- */
+  const na = reason => h("span", { class: "na" }, `n/a (${reason})`);
+  const kindTag = kind => h("span", { class: `kind kind-${kind}` }, kind);
+  const pct = (v, d = 1) => `${(v * 100).toFixed(d)}%`;
+  const signed = (v, d = 1) => `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}`;
+  const pts = v => `${signed(v * 100)} points`;
+
+  /* A figure: the value, its kind (exact / counted / estimate), its sample, and its interval on hover. */
+  function figure(text, kind, sample, interval) {
+    const wrap = h("span", { class: "figure", title: [sample, interval].filter(Boolean).join("; ") }, h("strong", {}, text), kindTag(kind));
+    if (sample) wrap.append(h("span", { class: "sample" }, sample));
+    return wrap;
+  }
+  const interval = (low, high, fmt) => (low === null || low === undefined ? "no interval" : `likely range ${fmt(low)} to ${fmt(high)}`);
+
+  function rateFigure(fig, sampleText) {
+    if (!fig || fig.value === null) return na(fig && fig.players === 0 ? "no decks on this side" : "no games with a known record");
+    return figure(pct(fig.value), "estimate", sampleText || `${fig.numerator} of ${fig.denominator}, ${fig.players} players`, interval(fig.low, fig.high, pct));
+  }
+
+  function deltaFigure(delta, sample, fallback, unit = "points") {
+    if (!delta || delta.shrunk === null || delta.shrunk === undefined) return na(delta && delta.reason ? delta.reason : fallback || "not available");
+    const text = unit === "points" ? pts(delta.shrunk) : signed(delta.shrunk);
+    return figure(text, "estimate", sample, interval(delta.low, delta.high, v => (unit === "points" ? pts(v) : signed(v))));
+  }
+
+  function table(caption, headers, rows, className) {
+    const t = h("table", { class: className });
+    if (caption) t.append(h("caption", {}, caption));
+    t.append(h("thead", {}, h("tr", {}, headers.map(x => h("th", { scope: "col" }, x)))));
+    t.append(h("tbody", {}, rows.map(r => h("tr", {}, r.map(c => h("td", {}, c))))));
+    return t;
+  }
+
+  const front = name => name.split(" // ")[0].trim().toLowerCase();
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  function ageText(iso) {
+    const seconds = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+    if (!isFinite(seconds)) return "unknown age";
+    if (seconds < 90) return "just now";
+    if (seconds < 5400) return `${Math.round(seconds / 60)} minutes ago`;
+    if (seconds < 129600) return `${Math.round(seconds / 3600)} hours ago`;
+    return `${Math.round(seconds / 86400)} days ago`;
+  }
+
+  function errorBox(error) {
+    const lines = [h("strong", {}, error.error || "Something went wrong"), error.detail ? `: ${error.detail}` : error.message && !error.error ? error.message : ""];
+    return h("div", { class: "error", role: "alert" }, lines);
+  }
+
+  /* ---- the top bar: filled from the latest analysis response ---- */
+  const WINDOWS = [[30, "30 days"], [90, "90 days"], [180, "180 days"], [365, "365 days"], [null, "all time"]];
+  const SIZES = [[null, "any size"], [16, "16+ players"], [30, "30+ players"], [50, "50+ players"], [100, "100+ players"]];
+
+  function filterControls() {
+    const windowSelect = h("select", { id: "f-window", "aria-label": "Window before the newest tournament" },
+      WINDOWS.map(([value, label]) => h("option", { value: String(value), selected: app.filters.since_days === value }, label)));
+    const sizeSelect = h("select", { id: "f-size", "aria-label": "Smallest tournament size" },
+      SIZES.map(([value, label]) => h("option", { value: String(value), selected: app.filters.min_players === value }, label)));
+    const changed = () => {
+      app.filters = {
+        since_days: windowSelect.value === "null" ? null : Number(windowSelect.value),
+        min_players: sizeSelect.value === "null" ? null : Number(sizeSelect.value),
+      };
+      localStorage.setItem("cedh.filters", JSON.stringify(app.filters));
+      route();
+    };
+    windowSelect.onchange = changed; sizeSelect.onchange = changed;
+    return [h("label", {}, "Window ", windowSelect), h("label", {}, "Size ", sizeSelect)];
+  }
+
+  function renderBar() {
+    const bar = document.getElementById("bar");
+    const prov = app.prov;
+    const items = [];
+    if (prov) {
+      const subject = prov.subject || {};
+      const commander = (prov.deck && prov.deck.commander) || subject.commander || (subject.commanders || []).join("; ") || (subject.decks || []).join(" vs ") || subject.deck;
+      if (commander) items.push(h("span", { class: "item", id: "bar-commander" }, h("b", {}, "Commander "), commander));
+      if (prov.deck && prov.deck.name) {
+        items.push(h("span", { class: "item", id: "bar-deck" }, h("b", {}, "Deck "), `${prov.deck.name} version ${prov.deck.version}`,
+          prov.deck.legal === false ? " (not legal as built)" : ""));
+      } else if (prov.deck && prov.deck.kind === "preview") {
+        items.push(h("span", { class: "item", id: "bar-deck" }, h("b", {}, "Deck "), "unsaved preview (read-only)"));
+      }
+      const w = prov.window || {};
+      items.push(h("span", { class: "item", id: "bar-data" }, h("b", {}, "Data "),
+        `TopDeck.gg snapshot of ${plural(prov.snapshot.tournaments, "tournament")}, ${prov.snapshot.span.start} to ${prov.snapshot.span.end}, saved ${new Date(prov.snapshot.mtime * 1000).toISOString().slice(0, 10)}`));
+      items.push(h("span", { class: "item", id: "bar-window" }, h("b", {}, "Window "),
+        w.start ? `${w.start} to ${w.end}, ${plural(w.tournaments, "tournament")}` : "no tournaments in the window",
+        prov.filters.all_time ? " (all time)" : ` (last ${prov.filters.since_days} days)`,
+        prov.filters.min_players ? `, ${prov.filters.min_players}+ players` : ""));
+      for (const field of prov.fields || []) {
+        items.push(h("span", { class: "item" }, h("b", {}, "Field "), `${field.commander}: `,
+          field.decks === null ? na("no field") : `${plural(field.decks, "deck")} (counted)`));
+      }
+    } else if (app.summary) {
+      const s = app.summary;
+      items.push(h("span", { class: "item", id: "bar-data" }, h("b", {}, "Data "),
+        s.span ? `TopDeck.gg snapshot of ${plural(s.tournaments, "tournament")}, ${new Date(s.span[0] * 1000).toISOString().slice(0, 10)} to ${new Date(s.span[1] * 1000).toISOString().slice(0, 10)}` : "no tournaments saved yet"));
+    }
+    items.push(...filterControls());
+    if (prov && prov.small_sample) items.push(h("span", { class: "warn", id: "bar-small" }, "Small sample: a field under 30 decks, so read every figure as a rough estimate."));
+    for (const problem of (prov && prov.problems) || []) items.push(h("span", { class: "problem" }, `Could not get ${problem.part}: ${problem.detail}`));
+    bar.replaceChildren(...items);
+  }
+
+  function setProvenance(prov) { app.prov = prov; renderBar(); }
+
+  /* ---- router: #/screen/arg?query ---- */
+  let routeToken = 0;
+
+  function parseHash() {
+    const raw = location.hash.replace(/^#/, "") || "/";
+    const [path, query = ""] = raw.split("?");
+    return { parts: path.split("/").filter(Boolean).map(decodeURIComponent), query: new URLSearchParams(query) };
+  }
+
+  async function route() {
+    const token = ++routeToken;
+    const { parts, query } = parseHash();
+    const name = parts[0] || "load";
+    const screen = app.screens[name] || app.screens.missing;
+    document.querySelectorAll("#nav a").forEach(a => {
+      const active = a.dataset.screen === name || (a.dataset.screen === "load" && !["package", "threat", "compare"].includes(name));
+      if (active) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    closePanel();
+    const root = main();
+    root.replaceChildren(h("p", { class: "muted" }, "Loading…"));
+    app.prov = null;
+    renderBar();
+    try {
+      const view = await screen(parts.slice(1), query, () => token === routeToken);
+      if (token !== routeToken) return;
+      root.replaceChildren(...(app.flash ? [h("div", { class: "ok", role: "status" }, app.flash)] : []), ...(app.flashError ? [errorBox(app.flashError)] : []), view);
+      app.flash = null; app.flashError = null;
+      root.focus({ preventScroll: true });
+    } catch (error) {
+      if (token !== routeToken) return;
+      root.replaceChildren(errorBox(error), h("p", {}, h("a", { href: "#/" }, "Back to the decks")));
+    }
+  }
+
+  /* ---- the card panel ---- */
+  let panelOpener = null;
+  function closePanel() {
+    const panel = document.getElementById("panel");
+    panel.hidden = true; panel.replaceChildren();
+    if (panelOpener && document.contains(panelOpener)) panelOpener.focus();
+    panelOpener = null;
+  }
+  function openPanel(opener, ...children) {
+    const panel = document.getElementById("panel");
+    panelOpener = opener || panelOpener;
+    panel.replaceChildren(h("button", { type: "button", id: "panel-close", onclick: closePanel }, "Close"), ...children);
+    panel.hidden = false;
+    const heading = panel.querySelector("h2");
+    if (heading) { heading.tabIndex = -1; heading.focus(); }
+  }
+  document.addEventListener("keydown", event => { if (event.key === "Escape" && !document.getElementById("panel").hidden) closePanel(); });
+
+  function sectionLinks(items) {
+    return h("nav", { class: "tabs", "aria-label": "Sections of this screen" }, items.map(([id, label]) => h("a", { href: `#sec-${id}`, onclick: e => { e.preventDefault(); const t = document.getElementById(`sec-${id}`); if (t) { t.scrollIntoView(); t.focus({ preventScroll: true }); } } }, label)));
+  }
+
+  async function boot() {
+    try { app.summary = await get("/api/summary"); } catch (error) { /* the bar shows what it can */ }
+    window.addEventListener("hashchange", route);
+    route();
+  }
+
+  Object.assign(app, { h, get, post, api, ApiFail, filterQuery, enc, na, kindTag, pct, pts, signed, figure, interval, rateFigure, deltaFigure, table, front, plural, ageText, errorBox, setProvenance, renderBar, route, openPanel, closePanel, sectionLinks, boot, main });
+  return app;
+})();
