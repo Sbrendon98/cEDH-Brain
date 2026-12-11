@@ -18,7 +18,15 @@ from cedh_brain.combos import Combo, ComboReport, UnexpectedComboResponse
 from cedh_brain.commanders import commander_label
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.field import BASIC_LANDS, CommanderField
-from cedh_brain.field.package import EVIDENCE_RULE, Comparison, PackageResult, Roles, analyse_roles, package_roles
+from cedh_brain.field.package import (
+    EVIDENCE_RULE,
+    Comparison,
+    FieldCards,
+    PackageResult,
+    analyse_roles,
+    field_cards,
+    package_roles,
+)
 from cedh_brain.field.package_report import (
     SCORE,
     WIN,
@@ -42,6 +50,8 @@ NO_REPORT = "no Commander Spellbook combo data for this field"
 NO_COMBOS = "Commander Spellbook lists no combos for this field's pool"
 NO_DECKS = "the field has no decks, so no combo has a play rate"
 COUNTED_ON_NAMED = "field count uses the named cards only"
+UNTRACKED = "only the commander and basic lands, not tracked"
+LISTED = 20  # most ids printed inline; the data keeps them all
 
 
 @dataclass(frozen=True)
@@ -90,6 +100,7 @@ class FieldComboStats:
     played: int  # combos run by at least ``min_decks`` decks, before the top-N cut
     below_minimum: int  # combos run by fewer than ``min_decks`` decks, but at least one
     unplayed: tuple[Combo, ...]  # combos run by no deck, by id
+    untracked_combos: tuple[Combo, ...]  # combos naming only the commander and basic lands: no play rate, by id
     rows: tuple[ComboRow, ...]  # the shown rows: play rate high to low, ties by combo id
     top: int | None
     min_decks: int
@@ -112,9 +123,11 @@ class FieldComboStats:
                 "played": self.played,
                 "below_minimum": self.below_minimum,
                 "unplayed": len(self.unplayed),
+                "untracked": len(self.untracked_combos),
             },
             "rows": [row.to_dict() for row in self.rows],
             "unplayed": [combo.id for combo in self.unplayed],
+            "untracked": [combo.id for combo in self.untracked_combos],
             "reason": self.reason,
             "retrieved_at": self.retrieved_at,
             "credit": COMBO_CREDIT,
@@ -165,39 +178,52 @@ def _check_options(top: int | None, min_decks: int) -> None:
         raise ValueError("min_decks must be at least 1: a combo run by no deck is listed apart, never as a row")
 
 
-def _count(field: CommanderField, combo: Combo) -> tuple[Roles, tuple[str, ...]] | None:
-    """The roles of the cards a deck must hold for the combo, and its basic lands; None when it names no card."""
+def _count(field: CommanderField, combo: Combo) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """The cards a deck must hold for the combo, and its basic lands; None when it names no card."""
     names = tuple(dict.fromkeys(front_face(card) for card in combo.cards))
     if not names:
         return None
     commanders = frozenset(field.commanders)
-    held = [name for name in names if name not in commanders and name not in BASIC_LANDS]
-    untracked = tuple(name for name in names if name in BASIC_LANDS)
-    return package_roles(field.commanders, include=held), untracked
+    held = tuple(name for name in names if name not in commanders and name not in BASIC_LANDS)
+    basics = tuple(name for name in names if name in BASIC_LANDS)
+    return held, basics
+
+
+@dataclass
+class _Partition:
+    """The combos of one field, each in exactly one group."""
+
+    rows: list[ComboRow]
+    unplayed: list[Combo]
+    untracked: list[Combo]
+    uncounted: int
+    below: int
 
 
 def _partition(
-    field: CommanderField, included: tuple[Combo, ...], min_decks: int
-) -> tuple[list[ComboRow], list[Combo], int, int]:
-    """The rows of combos run by at least ``min_decks`` decks, the combos run by no deck, and the uncounted and below counts."""
-    rows: list[ComboRow] = []
-    unplayed: list[Combo] = []
-    uncounted = below = 0
+    field: CommanderField, included: tuple[Combo, ...], min_decks: int, shared: FieldCards
+) -> _Partition:
+    """Each combo is a row, run by no deck, untracked, uncounted, or below the minimum."""
+    part = _Partition([], [], [], 0, 0)
     for combo in included:
         counted = _count(field, combo)
         if counted is None:
-            uncounted += 1
+            part.uncounted += 1
             continue
-        roles, untracked = counted
+        held, basics = counted
+        if not held:
+            part.untracked.append(combo)
+            continue
+        roles = package_roles(field.commanders, include=held)
         if not any(roles.matches(entry) for entry in field.entries):
-            unplayed.append(combo)
+            part.unplayed.append(combo)
             continue
-        result = analyse_roles(field, roles)
+        result = analyse_roles(field, roles, shared)
         if result.decks < min_decks:
-            below += 1
+            part.below += 1
         else:
-            rows.append(_row(combo, result, untracked))
-    return rows, unplayed, uncounted, below
+            part.rows.append(_row(combo, result, basics))
+    return part
 
 
 def field_combo_stats(
@@ -215,17 +241,21 @@ def field_combo_stats(
     """
     _check_options(top, min_decks)
     included = combos.included if combos is not None else ()
-    rows, unplayed, uncounted, below = _partition(field, included, min_decks)
-    rows.sort(key=lambda row: (-row.decks, row.combo.id))
-    unplayed.sort(key=lambda combo: combo.id)
+    shared = field_cards(field)
+    part = _partition(field, included, min_decks, shared)
+    part.rows.sort(key=lambda row: (-row.decks, row.combo.id))
+    part.unplayed.sort(key=lambda combo: combo.id)
+    part.untracked.sort(key=lambda combo: combo.id)
+    rows = part.rows
     return FieldComboStats(
         commanders=field.commanders,
         field_decks=len(field.entries),
         combos=len(included),
-        uncounted=uncounted,
+        uncounted=part.uncounted,
         played=len(rows),
-        below_minimum=below,
-        unplayed=tuple(unplayed),
+        below_minimum=part.below,
+        unplayed=tuple(part.unplayed),
+        untracked_combos=tuple(part.untracked),
         rows=tuple(rows if top is None else rows[:top]),
         top=top,
         min_decks=min_decks,
@@ -269,6 +299,14 @@ def combo_row_line(row: ComboRow) -> str:
     return "; ".join(parts)
 
 
+def _listed(combos: tuple[Combo, ...]) -> str:
+    """The ids of ``combos``, at most ``LISTED`` inline and the rest counted; the data keeps every id."""
+    ids = [combo.id for combo in combos]
+    shown = ", ".join(ids[:LISTED])
+    more = len(ids) - LISTED
+    return f"{shown} and {more} more" if more > 0 else shown
+
+
 def combo_stats_lines(stats: FieldComboStats) -> list[str]:
     """The header of a combo section: what was counted, what is shown (top N, minimum decks), and why it is empty."""
     shown = (
@@ -285,11 +323,14 @@ def combo_stats_lines(stats: FieldComboStats) -> list[str]:
     ]
     if stats.below_minimum:
         lines.append(f"run by fewer decks, not shown: {count_text(stats.below_minimum, 'combo')} (counted)")
-    listed = ", ".join(combo.id for combo in stats.unplayed) or "none"
     if stats.unplayed:
-        lines.append(f"run by no deck, listed apart: {count_text(len(stats.unplayed), 'combo')} (counted): {listed}")
+        apart = count_text(len(stats.unplayed), "combo")
+        lines.append(f"run by no deck, listed apart: {apart} (counted): {_listed(stats.unplayed)}")
     else:
         lines.append("run by no deck, listed apart: none")
+    if stats.untracked_combos:
+        named = count_text(len(stats.untracked_combos), "combo")
+        lines.append(f"{UNTRACKED}: {named} (counted): {_listed(stats.untracked_combos)}")
     if stats.reason:
         lines.append(f"no combo rows: {stats.reason}")
     lines.append(COMBO_CREDIT)

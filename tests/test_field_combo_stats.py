@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from cedh_brain.combos import parse_combos
+from cedh_brain.field import combo_stats, package
 from cedh_brain.field.combo_stats import (
     NO_COMBOS,
     NO_DECKS,
@@ -75,7 +76,8 @@ def test_a_combo_run_by_no_deck_is_listed_apart_with_the_count_not_as_a_row(kinn
     assert played.isdisjoint(combo.id for combo in kinnan_stats.unplayed)
     data = kinnan_stats.to_dict()
     counts = data["counts"]
-    assert counts["combos"] == counts["played"] + counts["below_minimum"] + counts["unplayed"] + counts["uncounted"]
+    partition = ("played", "below_minimum", "unplayed", "uncounted", "untracked")
+    assert counts["combos"] == sum(counts[key] for key in partition)
     assert counts["unplayed"] == len(kinnan_stats.unplayed)
     assert counts["played"] == len(kinnan_stats.rows)
 
@@ -85,10 +87,8 @@ def test_a_combo_naming_the_commander_counts_decks_by_its_other_cards_only():
         [entry(0, {"A"}, 3, 5, player="p0"), entry(1, {"A", "B"}, 2, 5, player="p1"), entry(2, {"B"}, 1, 5, player="p2")]
     )
     stats = field_combo_stats(field, report_of(variant("1-2", [KINNAN, "A"]), variant("3", [KINNAN])))
-    by_id = {row.combo.id: row for row in stats.rows}
-    assert by_id["1-2"].decks == 2 and by_id["1-2"].field_decks == 3
-    assert by_id["3"].decks == 3 and by_id["3"].play_rate == 1.0
-    assert by_id["3"].win.delta is None  # every deck holds it: no rest to compare with
+    (row,) = stats.rows
+    assert row.combo.id == "1-2" and row.decks == 2 and row.field_decks == 3
 
 
 def test_a_one_deck_combo_is_anecdotal_with_no_difference_and_says_why():
@@ -147,7 +147,7 @@ def test_top_and_minimum_decks_are_stated_and_counted():
     assert [row.combo.id for row in stats.rows] == ["1"]
     data = stats.to_dict()
     assert data["top"] == 1 and data["min_decks"] == 2
-    assert data["counts"] == {"combos": 4, "uncounted": 0, "played": 2, "below_minimum": 1, "unplayed": 1}
+    assert data["counts"] == {"combos": 4, "uncounted": 0, "played": 2, "below_minimum": 1, "unplayed": 1, "untracked": 0}
     assert data["unplayed"] == ["4"]
     lines = combo_stats_lines(stats)
     assert "rows: top 1 of 2 combos run by at least 2 decks (counted)" in lines
@@ -252,3 +252,55 @@ def test_the_header_states_the_top_only_when_it_cuts_the_rows(top, scope):
     field = field_of([entry(i, {name}, 3, 5, player=f"{name}{i}") for i, name in enumerate("ABC")])
     stats = field_combo_stats(field, report_of(variant("1", ["A"]), variant("2", ["B"]), variant("3", ["C"])), top=top)
     assert f"rows: {scope} combos run by at least 1 deck (counted)" in combo_stats_lines(stats)
+
+
+def test_a_combo_naming_only_the_commander_and_basic_lands_is_untracked_not_played_by_every_deck():
+    field = field_of([entry(0, {"A"}, 3, 5, player="p0"), entry(1, {"B"}, 1, 5, player="p1")])
+    report = report_of(
+        variant("1", [KINNAN]), variant("2", [KINNAN, "Forest"]), variant("3", ["Forest"]), variant("4", ["A"])
+    )
+    stats = field_combo_stats(field, report)
+    assert [row.combo.id for row in stats.rows] == ["4"]
+    assert [combo.id for combo in stats.untracked_combos] == ["1", "2", "3"]
+    assert stats.unplayed == ()
+    data = stats.to_dict()
+    assert data["untracked"] == ["1", "2", "3"] and data["counts"]["untracked"] == 3
+    assert "only the commander and basic lands, not tracked: 3 combos (counted): 1, 2, 3" in combo_stats_lines(stats)
+
+
+def test_the_unplayed_ids_print_at_most_twenty_inline_and_the_data_keeps_them_all():
+    field = field_of([entry(0, {"A"}, 3, 5, player="p0")])
+    stats = field_combo_stats(field, report_of(*[variant(str(k), [f"Missing {k}"]) for k in range(25)]))
+    ids = sorted(combo.id for combo in stats.unplayed)
+    assert len(stats.unplayed) == 25 and len(stats.to_dict()["unplayed"]) == 25
+    line = next(line for line in combo_stats_lines(stats) if line.startswith("run by no deck, listed apart"))
+    assert line.endswith(f"25 combos (counted): {', '.join(ids[:20])} and 5 more")
+
+
+def test_the_field_wide_pieces_are_built_once_per_field(monkeypatch):
+    calls = {"entry_items": 0, "field_cards": 0}
+    real_items, real_cards = package.entry_items, combo_stats.field_cards
+
+    def counting_items(field):
+        calls["entry_items"] += 1
+        return real_items(field)
+
+    def counting_cards(field):
+        calls["field_cards"] += 1
+        return real_cards(field)
+
+    monkeypatch.setattr(package, "entry_items", counting_items)
+    monkeypatch.setattr(combo_stats, "field_cards", counting_cards)
+    field = field_of([entry(0, {"A"}, 3, 5, player="p0"), entry(1, {"A", "B"}, 1, 5, player="p1")])
+    stats = field_combo_stats(field, report_of(variant("1", ["A"]), variant("2", ["B"]), variant("3", ["A", "B"])))
+    assert len(stats.rows) == 3
+    assert calls == {"entry_items": 1, "field_cards": 1}
+
+
+@pytest.mark.parametrize(("count", "tail"), [(20, ""), (21, " and 1 more")])
+def test_the_id_list_adds_a_tail_only_past_twenty(count, tail):
+    field = field_of([entry(0, {"A"}, 3, 5, player="p0")])
+    stats = field_combo_stats(field, report_of(*[variant(str(k), [f"Missing {k}"]) for k in range(count)]))
+    ids = sorted(combo.id for combo in stats.unplayed)
+    line = next(line for line in combo_stats_lines(stats) if line.startswith("run by no deck, listed apart"))
+    assert line.endswith(f"{count} combos (counted): {', '.join(ids[:20])}{tail}")
