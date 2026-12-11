@@ -7,9 +7,9 @@ Definitions:
   optional window that ends at the newest saved tournament (``Snapshot.last_days``) and an optional minimum
   tournament size (``Snapshot.min_players``: standings, with or without a list), both applied before anything is
   counted;
-- a deck's cards are the front-face names of its main-deck cards, basic lands and every commander removed; quantity is
-  ignored, so a card played twice is one name (singleton format makes this the same thing, apart from
-  relentless-style cards, which is accepted);
+- a deck's ``cards`` are the front-face names of its main-deck cards, without basic lands or any commander, each name
+  once; ``duplicates`` gives the copies of each non-basic name held more than once (usually none), and ``basics`` the
+  basic lands by quantity;
 - an entry's ``cut`` is True or False only in a tournament with ``top_cut > 0 and cut_known`` and only when the entry
   has a player id; otherwise it is None, because an unknown cut is not a miss;
 - the cluster of an entry is its player id; an entry with no id is its own cluster (``cluster_key``).
@@ -43,6 +43,7 @@ class FieldEntry:
     tournament_name: str = ""
     player_name: str = ""
     basics: int | None = None  # basic-land cards in the main deck, by quantity; None when the standing has no list
+    duplicates: tuple[tuple[str, int], ...] = ()  # (front-face name, copies) of each non-basic name held more than once
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,17 @@ def _basics(standing: Standing) -> int | None:
     return sum(count for name, _, count in standing.cards if front_face(name) in BASIC_LANDS)
 
 
+def _duplicates(standing: Standing, commanders: frozenset[str]) -> tuple[tuple[str, int], ...]:
+    """Each non-basic, non-commander name held more than once, with its total copies; usually none."""
+    excluded = BASIC_LANDS | commander_names(commanders)
+    totals: dict[str, int] = {}
+    for name, _, count in standing.cards or ():
+        front = front_face(name)
+        if front not in excluded:
+            totals[front] = totals.get(front, 0) + count
+    return tuple(sorted((name, count) for name, count in totals.items() if count > 1))
+
+
 def entry_of_standing(tournament: Tournament, standing: Standing, commanders: frozenset[str]) -> FieldEntry:
     return FieldEntry(
         tid=tournament.tid,
@@ -96,6 +108,7 @@ def entry_of_standing(tournament: Tournament, standing: Standing, commanders: fr
         tournament_name=tournament.name,
         player_name=standing.player,
         basics=_basics(standing),
+        duplicates=_duplicates(standing, commanders),
     )
 
 

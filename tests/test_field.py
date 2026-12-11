@@ -171,6 +171,18 @@ def test_basics_count_every_basic_land_by_quantity_and_are_unknown_without_a_lis
     assert unlisted.basics is None
 
 
+def test_a_non_basic_card_held_more_than_once_is_a_duplicate_with_its_count_and_basics_are_not():
+    cards = (
+        ("Sol Ring", None, 1),
+        ("Counterspell", None, 2),
+        ("Forest", None, 40),
+    )
+    entry = entry_of_standing(tournament("t1", []), standing("a", cards=cards), frozenset({KINNAN}))
+    assert entry.duplicates == (("Counterspell", 2),)
+    assert entry.cards == frozenset({"Sol Ring", "Counterspell"})
+    assert entry.basics == 40
+
+
 def test_since_days_keeps_only_the_window_before_the_newest_tournament():
     snap = snapshot(
         tournament("old", [standing("a", cards=deck("Sol Ring"))], days_ago=200),

@@ -5,10 +5,10 @@ For each card type, for lands, for nonlands and for each mana value (0 to 6, and
 by linear interpolation between the two nearest decks. The mean mana value of the nonland cards is taken per deck, then
 averaged over the decks that have nonlands.
 
-A field deck's counts come from its ``FieldEntry``: the names it holds (a card played twice counts once, as the field
-keeps no quantities) and ``basics``, its basic lands by quantity, which count as lands. Only decks whose every card
-resolved take part; the rest are left out, and the unresolved card names are named. Each deck's counts go through the
-same ``Tally`` as the deck's own ``composition``, so the two cannot drift.
+A field deck's counts come from its ``FieldEntry``: the names it holds, each counted by its copies (``duplicates`` gives
+the copies of a non-basic card held more than once), and ``basics``, its basic lands by quantity, which count as lands.
+Only decks whose every card resolved take part; the rest are left out, and the unresolved card names are named. Each
+deck's counts go through the same ``Tally`` as the deck's own ``composition``, so the two cannot drift.
 
 A deck's position is "above" the middle half, "inside" it or "below" it: where the deck sits, not advice.
 """
@@ -56,11 +56,12 @@ def deck_composition(entry: FieldEntry, found: Mapping[str, CardData | None]) ->
     if entry.basics is None:
         return None
     tally = Tally()
+    copies = dict(entry.duplicates)
     for name in entry.cards:
         data = found.get(name)
         if data is None:
             return None
-        tally.add_card(data, 1)
+        tally.add_card(data, copies.get(name, 1))
     tally.add_basic_lands(entry.basics)
     return tally.to_composition({}, ())
 

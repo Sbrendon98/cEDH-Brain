@@ -193,7 +193,7 @@ def test_a_field_deck_numbers_equal_composition_of_the_same_list():
         (KINNAN,),
         (
             (SOL_RING, None, 1),
-            ("Counterspell", None, 1),
+            ("Counterspell", None, 2),
             ("Baleful Strix", None, 1),
             ("Big Spell", None, 1),
             ("Dismal Lair", None, 1),
@@ -211,10 +211,11 @@ def test_a_field_deck_numbers_equal_composition_of_the_same_list():
         "Big Spell": card("Big Spell", mana_cost="{7}{R}", type_line="Sorcery"),
         "Dismal Lair": card("Dismal Lair", type_line="Land"),
     }
+    copies = {"Counterspell": 2}
     from_list = composition(
         resolved_deck(
             cards=(
-                *(resolved_card(name, data=data) for name, data in cards.items()),
+                *(resolved_card(name, copies.get(name, 1), data=data) for name, data in cards.items()),
                 resolved_card("Forest", 37, data=FOREST),
                 resolved_card("Snow-Covered Island", 2, data=snow_island),
             )
