@@ -1,8 +1,8 @@
 """Nice axis ticks: round steps (1, 2 or 5 times a power of ten) that cover a range with 3 to 8 ticks.
 
-``nice_ticks(low, high)`` takes the finest such step whose covering ticks number at most ``MAX_TICKS``, so the ticks
-always reach past both ends of the data (no value is cut to fit an axis) and the axis is as detailed as it can be
-while staying readable. A degenerate range (``low == high``) is widened by one unit each way first.
+``nice_ticks(low, high)`` returns the ticks of the finest such step whose covering ticks number at most ``MAX_TICKS``,
+so the ticks always reach past both ends of the data (no value is cut to fit an axis) and the axis is as detailed as
+it can be while staying readable. A degenerate range (``low == high``) is widened by one unit each way first.
 """
 
 from __future__ import annotations
@@ -15,11 +15,15 @@ _MULTIPLIERS = (1.0, 2.0, 5.0)
 
 
 def _steps(span: float) -> Iterator[float]:
-    """Round steps in ascending order, starting from well below the span divided by the most ticks allowed."""
-    exponent = math.floor(math.log10(span / MAX_TICKS)) - 1
+    """Round steps in ascending order, starting from the step one magnitude below the coarsest useful one.
+
+    The start only has to sit below the first fitting step (any step below ``span / MAX_TICKS`` leaves more than
+    ``MAX_TICKS`` ticks), so the search always finds the finest fitting step wherever it begins.
+    """
+    exponent = math.floor(math.log10(span / MAX_TICKS))
     while True:
         for multiplier in _MULTIPLIERS:
-            yield round(multiplier * 10.0**exponent, 12)
+            yield multiplier * 10.0**exponent
         exponent += 1
 
 

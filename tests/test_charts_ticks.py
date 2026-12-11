@@ -36,6 +36,14 @@ def test_a_degenerate_range_is_widened_and_still_contains_the_value():
     assert 3 <= len(ticks) <= 8
 
 
+def test_an_exact_eight_tick_range_keeps_its_finest_step():
+    assert nice_ticks(0, 0.7) == (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7)
+
+
+def test_a_low_above_zero_gains_no_tick_below_it():
+    assert nice_ticks(0.3, 0.7) == (0.3, 0.4, 0.5, 0.6, 0.7)
+
+
 @pytest.mark.parametrize("low, high", [(math.nan, 1), (0, math.inf), (2, 1)])
 def test_bad_bounds_are_refused(low, high):
     with pytest.raises(ValueError):

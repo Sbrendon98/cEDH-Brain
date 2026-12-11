@@ -1,0 +1,565 @@
+[
+ {
+  "key": "coverage",
+  "title": "Interval coverage: matching versus the rest, by clustering",
+  "columns": [
+   "scenario",
+   "players",
+   "card runs",
+   "scored",
+   "covered",
+   "coverage",
+   "95% low",
+   "95% high",
+   "mean width (points)",
+   "not scored"
+  ],
+  "rows": [
+   [
+    "no clustering (400 players)",
+    400,
+    6,
+    6,
+    6,
+    1.0,
+    0.6096569663469354,
+    0.9999999999999999,
+    8.150890037627772,
+    0
+   ],
+   [
+    "strong clustering (100 players)",
+    100,
+    6,
+    6,
+    6,
+    1.0,
+    0.6096569663469354,
+    0.9999999999999999,
+    11.469701418751058,
+    0
+   ],
+   [
+    "30 players",
+    30,
+    6,
+    6,
+    6,
+    1.0,
+    0.6096569663469354,
+    0.9999999999999999,
+    11.106970687392282,
+    0
+   ],
+   [
+    "10 players",
+    10,
+    6,
+    6,
+    5,
+    0.8333333333333334,
+    0.43649056343635395,
+    0.9699474141282697,
+    12.363124988761195,
+    0
+   ],
+   [
+    "5 players",
+    5,
+    6,
+    6,
+    6,
+    1.0,
+    0.6096569663469354,
+    0.9999999999999999,
+    12.615383690223082,
+    0
+   ],
+   [
+    "20 players, no skill spread",
+    20,
+    6,
+    6,
+    6,
+    1.0,
+    0.6096569663469354,
+    0.9999999999999999,
+    6.7820817857608215,
+    0
+   ]
+  ],
+  "notes": [
+   "Coverage is the share of 95% intervals of the win-rate difference (analyse_package, clustered by player) that contain the latent difference of the simulated field, with its 95% Wilson interval.",
+   "n/a: a side with fewer than 5 players prints no interval (plan 5), so those card runs are not scored."
+  ]
+ },
+ {
+  "key": "shrinkage_rmse",
+  "title": "Shrinkage: root mean squared error against the truth, by decks with the card",
+  "columns": [
+   "decks with the card",
+   "card runs",
+   "RMSE raw (points)",
+   "RMSE shrunk (points)",
+   "shrunk closer"
+  ],
+  "rows": [
+   [
+    "30 to 99 decks",
+    5,
+    1.9964238263142389,
+    0.5854431019814349,
+    "yes"
+   ],
+   [
+    "100 to 199 decks",
+    15,
+    1.908796488724159,
+    1.7430191177038474,
+    "yes"
+   ],
+   [
+    "200+ decks",
+    4,
+    1.1186749680391967,
+    0.9936767421162532,
+    "yes"
+   ]
+  ],
+  "notes": [
+   "Cards are rated only with 30 or more decks with and without them (plan 4), so fewer decks have no row."
+  ]
+ },
+ {
+  "key": "shrinkage_bias",
+  "title": "Shrinkage bias: a card with a real +6 point effect",
+  "columns": [
+   "decks with the card",
+   "card runs",
+   "latent truth (points)",
+   "raw error (points)",
+   "shrunk error (points)"
+  ],
+  "rows": [
+   [
+    "100 to 199 decks",
+    2,
+    5.719067829100687,
+    0.9614439328765045,
+    -4.1128256701218335
+   ]
+  ],
+  "notes": [
+   "A row is printed only for bins with such a card; the shrunk error is pulled toward the field mean."
+  ]
+ },
+ {
+  "key": "false_ratings",
+  "title": "False ratings: zero-effect cards rated Strong or Sub-optimal",
+  "columns": [
+   "scenario",
+   "players",
+   "rated card runs",
+   "Strong",
+   "Sub-optimal",
+   "false rating share",
+   "95% low",
+   "95% high"
+  ],
+  "rows": [
+   [
+    "no clustering (400 players)",
+    400,
+    22,
+    0,
+    0,
+    0.0,
+    1.3877787807814457e-17,
+    0.14865952572596125
+   ],
+   [
+    "strong clustering (100 players)",
+    100,
+    22,
+    0,
+    0,
+    0.0,
+    1.3877787807814457e-17,
+    0.14865952572596125
+   ],
+   [
+    "30 players",
+    30,
+    22,
+    0,
+    0,
+    0.0,
+    1.3877787807814457e-17,
+    0.14865952572596125
+   ],
+   [
+    "10 players",
+    10,
+    22,
+    0,
+    0,
+    0.0,
+    1.3877787807814457e-17,
+    0.14865952572596125
+   ],
+   [
+    "5 players",
+    5,
+    21,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.15464382326420195
+   ],
+   [
+    "20 players, no skill spread",
+    20,
+    22,
+    2,
+    0,
+    0.09090909090909091,
+    0.025294896282837792,
+    0.2781538065838578
+   ]
+  ],
+  "notes": [
+   "Every card here has no effect, so each Strong or Sub-optimal rating is a false rating (plan 4 thresholds)."
+  ]
+ },
+ {
+  "key": "false_pairs",
+  "title": "False associations: zero-effect card pairs passing the card-pair family",
+  "columns": [
+   "scenario",
+   "players",
+   "pair tests",
+   "passed discovery",
+   "confirmed",
+   "confirmed per test",
+   "runs with a confirmed pair",
+   "95% low",
+   "95% high"
+  ],
+  "rows": [
+   [
+    "no clustering (400 players)",
+    400,
+    44,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.0,
+    0.6576280471103807
+   ],
+   [
+    "strong clustering (100 players)",
+    100,
+    57,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.0,
+    0.6576280471103807
+   ],
+   [
+    "30 players",
+    30,
+    24,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.0,
+    0.6576280471103807
+   ],
+   [
+    "10 players",
+    10,
+    46,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.0,
+    0.6576280471103807
+   ],
+   [
+    "5 players",
+    5,
+    47,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.0,
+    0.6576280471103807
+   ],
+   [
+    "20 players, no skill spread",
+    20,
+    39,
+    0,
+    0,
+    0.0,
+    0.0,
+    0.0,
+    0.6576280471103807
+   ]
+  ],
+  "notes": [
+   "The cards are independent, so every confirmed pair is false. The last two columns are the share of runs with at least one confirmed pair and its 95% Wilson interval."
+  ]
+ },
+ {
+  "key": "power",
+  "title": "Power: zero-effect field with one card of +1, +2 or +3 points, rated Strong",
+  "columns": [
+   "scenario",
+   "decks with the card",
+   "found at +1",
+   "found at +2",
+   "found at +3",
+   "smallest found in 80% of runs"
+  ],
+  "rows": [
+   [
+    "no clustering (400 players)",
+    20,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "no clustering (400 players)",
+    30,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "no clustering (400 players)",
+    60,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "no clustering (400 players)",
+    120,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "no clustering (400 players)",
+    240,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "strong clustering (100 players)",
+    20,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "strong clustering (100 players)",
+    30,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "strong clustering (100 players)",
+    60,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "strong clustering (100 players)",
+    120,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ],
+   [
+    "strong clustering (100 players)",
+    240,
+    0.0,
+    0.0,
+    0.0,
+    "none up to +3 points"
+   ]
+  ],
+  "notes": [
+   "The field also holds 11 zero-effect cards, so the shrinkage has a population to measure the spread from. A card with fewer than 30 decks with it is never rated (plan 4): its power is 0 by rule, not by chance. Under strong clustering the shrunk spread is often zero, which sets every card to the average, so no card is rated Strong: that is the rule working as written, and the table shows its cost."
+  ]
+ },
+ {
+  "key": "power_population",
+  "title": "Power against the number of other cards in the field",
+  "columns": [
+   "scenario",
+   "other cards",
+   "found at +3 (240 decks)",
+   "found at +6 (240 decks)"
+  ],
+  "rows": [
+   [
+    "no clustering (400 players)",
+    11,
+    0.0,
+    0.5
+   ],
+   [
+    "no clustering (400 players)",
+    100,
+    0.0,
+    0.0
+   ],
+   [
+    "strong clustering (100 players)",
+    11,
+    0.0,
+    0.5
+   ],
+   [
+    "strong clustering (100 players)",
+    100,
+    0.0,
+    0.0
+   ]
+  ],
+  "notes": [
+   "With many mostly-null cards the estimated between-card spread is 0, every card is pulled to the average, and a lone standout is never rated Strong: rating power depends on the field's card population, not only on the card's own effect. Runs per cell are capped at 150."
+  ]
+ },
+ {
+  "key": "few_players",
+  "title": "Few-player rule: coverage of the clustered interval by the players holding a card",
+  "columns": [
+   "players holding the card",
+   "skill spread",
+   "card runs",
+   "mean players with the card",
+   "scored",
+   "covered",
+   "coverage",
+   "95% low",
+   "95% high"
+  ],
+  "rows": [
+   [
+    3,
+    0.08,
+    2,
+    3,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    4,
+    0.08,
+    2,
+    4,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    5,
+    0.08,
+    2,
+    5,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    8,
+    0.08,
+    2,
+    8,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    3,
+    0.0,
+    2,
+    3,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    4,
+    0.0,
+    2,
+    4,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    5,
+    0.0,
+    2,
+    5,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ],
+   [
+    8,
+    0.0,
+    2,
+    8,
+    2,
+    2,
+    1.0,
+    0.34237195288961925,
+    1.0
+   ]
+  ],
+  "notes": [
+   "The clustered interval without plan 5's 5-player minimum, so every side size has one. analyse_package prints an interval only from 5 players a side. Skill spread 0.0 is the no-clustering control with the same few holders. The rule is justified at the smallest side size whose coverage is near 95%; coverage under 90% is a finding."
+  ]
+ }
+]

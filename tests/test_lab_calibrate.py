@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from cedh_brain.lab.calibrate import (
@@ -51,6 +54,12 @@ def test_the_same_seeds_give_the_same_tables():
     first = [table.to_dict() for table in run_all(runs=2, seed=3, quick=True)]
     second = [table.to_dict() for table in run_all(runs=2, seed=3, quick=True)]
     assert first == second
+
+
+def test_the_quick_run_matches_its_golden_tables():
+    tables = [table.to_dict() for table in run_all(runs=2, seed=1, quick=True)]
+    golden = json.loads((Path(__file__).parent / "fixtures" / "lab" / "calibration-quick.json").read_text())
+    assert tables == golden
 
 
 def test_a_side_under_five_players_gives_no_scored_interval_and_no_coverage():
