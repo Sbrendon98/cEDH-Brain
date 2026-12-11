@@ -89,12 +89,13 @@ def test_swap_and_quantity_edit(page):
 def test_search_shows_the_field_play_rate_and_prefix_matches_first(page):
     deck_id = save_deck(page)
     open_edit(page, deck_id)
+    before = len(page.requests)  # card images may load elsewhere; the search itself must ask no site
     page.fill("#search", "sol")
     page.wait_for_selector("#hits li")
     first = page.locator("#hits li").first.inner_text()
     assert first.startswith("Add Sol Ring")
     assert re.search(r"\d+\.\d% of this commander's decks \(counted\)", first)
-    assert not [url for method, url in page.requests if "scryfall" in url]
+    assert not [url for method, url in page.requests[before:] if "scryfall" in url]
 
 
 def test_revert_to_an_earlier_version_is_a_new_version(page):
