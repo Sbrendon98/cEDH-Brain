@@ -55,10 +55,14 @@ on phones. Keyboard shortcuts: `1`–`7` switch screens (when not typing in a fi
 
 Summary dashboard (beside the commander's card image, cedh.io-like):
 
-- Left: the commander card image (one per commander, "A / B" label for a partner pair) served by a small cached,
-  rate-limited local endpoint that reads the Scryfall image URIs already in the library's card cache, honouring the
-  existing rate-limit rules; a graceful styled placeholder (commander name and colour identity) when the image is
-  unavailable. The page itself makes no network calls. Colour icons from the commanders' colour identity.
+- Left: the commander card image (one per commander, "A / B" label for a partner pair), loaded directly by the
+  browser from the image URL the library's cached Scryfall card record holds (exposed through the existing card API;
+  add the URL to the response if it is not there yet, together with the card's Scryfall page URL). No server image
+  endpoint or proxy; the page makes no other external requests. Where there is no image URL, or the image fails to
+  load, show a styled placeholder card with the commander's name and colour identity and a link to the card's
+  Scryfall page (new tab); the placeholder is the fallback everywhere a card image appears. Images load lazily
+  (`loading="lazy"`) with explicit width and height so the layout does not jump. Colour icons come from the
+  commanders' colour identity.
 - Commander name with colour icons, deck name as the large title, then two rows of four figures:
   - "Decklist stats": Deck Rating (an honest deck-level summary derived from the card ratings — the share of rated
     cards that are Strong / Average / Sub-optimal, with that share and the number of rated cards stated under it and
