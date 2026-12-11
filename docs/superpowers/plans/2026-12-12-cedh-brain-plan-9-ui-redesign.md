@@ -49,8 +49,33 @@ switcher. Below it a persistent navigation marking the current screen (`aria-cur
 on phones. Keyboard shortcuts: `1`–`7` switch screens (when not typing in a field), `?` shows the shortcut list.
 
 - Load: link or pasted text entry, saved-deck list, clear import-failure messages with what to try, loading state.
-- One deck: cards by group; ratings; four insight groups; combos; composition against the field; mana and hand
-  statistics; legality warnings; card detail panel (a `<dialog>` with Oracle text, rating line, usage).
+- One deck: a **summary dashboard** at the top (owner requirement, below), then cards by group; ratings; four insight
+  groups; combos; composition against the field; mana and hand statistics; legality warnings; card detail panel (a
+  `<dialog>` with Oracle text, rating line, usage).
+
+Summary dashboard (beside the commander's card image, cedh.io-like):
+
+- Left: the commander card image (one per commander, "A / B" label for a partner pair) served by a small cached,
+  rate-limited local endpoint that reads the Scryfall image URIs already in the library's card cache, honouring the
+  existing rate-limit rules; a graceful styled placeholder (commander name and colour identity) when the image is
+  unavailable. The page itself makes no network calls. Colour icons from the commanders' colour identity.
+- Commander name with colour icons, deck name as the large title, then two rows of four figures:
+  - "Decklist stats": Deck Rating (an honest deck-level summary derived from the card ratings — the share of rated
+    cards that are Strong / Average / Sub-optimal, with that share and the number of rated cards stated under it and
+    the derivation said in the UI; no composite score, no cedh.io formula); Win Rate delta (deck against its
+    commander field: the existing package comparison — the deck's non-basic cards as the package, matching decks
+    versus the rest — where enough decks match, otherwise the deck's own figures against the field average where the
+    library provides them, otherwise `n/a (reason)`); Conv. delta (same rule); Cards Analyzed (deck cards with field
+    statistics, out of the deck's card count, e.g. "87 of 99").
+  - "Commander stats": Meta Share (share of all snapshot decks for this commander set); Commander Win Rate (with the
+    number of decks); Conv. Score (top-cut performance); Total Games (recorded matches).
+- Below the rows: the window and tournament-size selectors ("Showing data from [Past 6 Months] in [All Events]"),
+  which change the dashboard and every other number on the page together.
+- Every figure comes from the library through the API with its label (exact / counted / estimate) and sample size;
+  unknown is `n/a (reason)`, never 0.
+- Library additions (test-first, offline): `src/cedh_brain/field/summary.py` — a field summary for a commander set
+  (commander win rate, conversion score, total games, deck count, meta share of all decks); cards-analysed counts from
+  the existing field data; the deltas above assembled from existing report objects.
 - Edit: search with suggestions, add/remove/swap/quantity, live legality warnings, save version with note, version
   list, revert, unsaved-changes banner surviving reload.
 - Suggestions: pending list, apply/dismiss, stale reason, applied version link.
