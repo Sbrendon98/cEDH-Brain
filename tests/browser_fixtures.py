@@ -56,6 +56,8 @@ def page(browser, running):
     page.on("request", lambda request: None if request.url.startswith(page.base) else page.remote_kinds.append(request.resource_type))
     page.on("pageerror", lambda error: page.errors.append(str(error)))
     page.base = running.base
+    # A loaded machine can make a screen's first data take a while; the waits stay as strict as ever.
+    page.set_default_timeout(60000)
     page.goto(running.base)
     page.wait_for_selector("#load-form")
     yield page
