@@ -150,6 +150,16 @@ def _player_weights(rng: random.Random, spec: FieldSpec) -> list[float]:
     return list(itertools.accumulate(weights))
 
 
+def _held(u: float, rate: float) -> bool:
+    """Whether one uniform draw ``u`` holds at ``rate`` (the draw must be strictly below the rate)."""
+    return u < rate
+
+
+def _background_name(k: int) -> str:
+    """The name of the k-th background card, counting from one."""
+    return f"Background {k + 1:02d}"
+
+
 def _background_rates(spec: FieldSpec) -> list[float]:
     low, high = spec.background_rates
     count = spec.background
@@ -160,24 +170,29 @@ def _deck(spec: FieldSpec, rng: random.Random, player: int, skill: float, games_
     holds: set[str] = set()
     chance = spec.base_win + skill
     for card in spec.cards:
-        drawn = rng.random() < card.play_rate
+        drawn = _held(rng.random(), card.play_rate)
         if drawn and (card.holders is None or player < card.holders):
             holds.add(card.name)
             chance += card.effect
     for k, rate in enumerate(rates):
-        if rng.random() < rate:
-            holds.add(f"Background {k + 1:02d}")
+        if _held(rng.random(), rate):
+            holds.add(_background_name(k))
     games = rng.choices([value for value, _ in spec.games], cum_weights=games_cum)[0]
     chance = min(max(chance, CLAMP[0]), CLAMP[1])
-    wins = sum(rng.random() < chance for _ in range(games))
+    wins = sum(_held(rng.random(), chance) for _ in range(games))
     return _Deck(player, frozenset(holds), games, chance, wins)
+
+
+def _more(position: int, total: int) -> bool:
+    """Whether deck ``position`` (0-based) still has a deck to place into a tournament."""
+    return position < total
 
 
 def _entries(spec: FieldSpec, rng: random.Random, decks: list[_Deck]) -> list[FieldEntry]:
     entries: list[FieldEntry] = []
     position = 0
     tournament = 0
-    while position < len(decks):
+    while _more(position, len(decks)):
         size, top_cut = rng.choice(spec.tournaments)
         group = decks[position : position + size]
         position += size

@@ -6,9 +6,21 @@ from collections import defaultdict
 
 import pytest
 
+from cedh_brain.field.field import CommanderField, FieldEntry
 from cedh_brain.field.package import analyse_package
 from cedh_brain.field.ratings import card_stats
-from cedh_brain.lab.simulate import FieldSpec, PlantedCard, field_profile, simulate_field
+from cedh_brain.lab.simulate import (
+    FieldSpec,
+    PlantedCard,
+    _background_name,
+    _background_rates,
+    _Deck,
+    _held,
+    _latent_difference,
+    _more,
+    field_profile,
+    simulate_field,
+)
 
 
 def _spec(**overrides) -> FieldSpec:
@@ -145,3 +157,92 @@ def test_the_profile_describes_the_field_shape():
 def test_bad_parameters_are_refused(spec):
     with pytest.raises(ValueError):
         simulate_field(spec)
+
+
+def test_the_refusals_name_the_guard_that_caught_them():
+    with pytest.raises(ValueError, match="decks and players must be at least 1"):
+        simulate_field(FieldSpec(decks=0))
+    with pytest.raises(ValueError, match="base_win must be between 0 and 1"):
+        simulate_field(FieldSpec(base_win=0.0))
+    for spec in (
+        FieldSpec(skill_sd=-0.1),
+        FieldSpec(player_spread=-0.1),
+        FieldSpec(background=-1),
+        FieldSpec(background_rates=(0.3, 0.2)),
+        FieldSpec(cards=(PlantedCard("A", 0.5, holders=0),)),
+        FieldSpec(games=((3, 0.0),)),
+        FieldSpec(games=((0, 1.0),)),
+        FieldSpec(games=()),
+        FieldSpec(tournaments=()),
+        FieldSpec(tournaments=((32, 0),)),
+        FieldSpec(tournaments=((16, 20),)),
+    ):
+        with pytest.raises(ValueError, match="cannot be negative|background_rates|holders|games|tournament"):
+            simulate_field(spec)
+
+
+def test_valid_boundaries_are_accepted():
+    sim = simulate_field(
+        FieldSpec(
+            decks=1,
+            players=1,
+            player_spread=0.0,
+            background=0,
+            background_rates=(0.3, 0.3),
+            cards=(
+                PlantedCard("A", 0.0),
+                PlantedCard("B", 1.0),
+                PlantedCard("C", 0.2, holders=1),
+            ),
+            tournaments=((16, 16),),
+            seed=1,
+        )
+    )
+    assert len(sim.field) == 1
+    assert sim.truth["A"].decks == 0 and sim.truth["A"].latent_difference is None
+    assert sim.truth["B"].decks == 1 and sim.truth["B"].latent_difference is None
+    assert sim.field.entries[0].top_cut == 1  # the whole one-deck tournament cut
+
+
+def test_the_hold_background_and_placement_helpers_at_their_bounds():
+    assert _held(0.4, 0.5) and not _held(0.5, 0.5) and not _held(0.6, 0.5)
+    assert _background_name(0) == "Background 01"
+    assert _background_name(99) == "Background 100"
+    spec = FieldSpec(background=3, background_rates=(0.02, 0.6))
+    assert _background_rates(spec) == [0.11666666666666667, 0.31, 0.5033333333333333]
+    assert _more(0, 1) and not _more(1, 1) and not _more(2, 1)
+
+
+def test_the_latent_difference_of_degenerate_holds_is_unknown():
+    hold = _Deck(0, frozenset({"X"}), 5, 0.3, 1)
+    none = _Deck(0, frozenset(), 5, 0.3, 1)
+    other = _Deck(0, frozenset({"Y"}), 5, 0.2, 1)
+    assert _latent_difference([hold, hold], "X") is None
+    assert _latent_difference([none, none], "X") is None
+    assert _latent_difference([hold, other], "X") == pytest.approx(0.1)
+
+
+def test_the_profile_counts_draws_in_the_games():
+    now = 1_800_000_000
+    entries = [FieldEntry("t", "p", frozenset({"X"}), 2, 1, 2, None, now, 16) for _ in range(4)]
+    entries += [FieldEntry("t", "q", frozenset(), 0, 0, 5, None, now, 16) for _ in range(36)]
+    profile = field_profile(CommanderField(("K",), tuple(entries), 180, (now, now)))
+    assert profile.games_median == 5.0  # 2 wins + 1 draw + 2 losses, not 2 + 2 - 1
+    assert profile.play_rate_median == pytest.approx(0.1)  # X in 4 of 40 decks
+    assert profile.cards_at_ten_percent == 1  # exactly a tenth counts
+
+
+def test_an_empty_field_profiles_to_counts_of_zero_and_unknown_medians():
+    now = 1_800_000_000
+    profile = field_profile(CommanderField(("K",), (), 180, (now, now)))
+    assert profile.decks == 0 and profile.players == 0
+    assert profile.decks_top_player == 0
+    assert profile.games_median is None and profile.play_rate_median is None
+
+
+def test_the_seeded_field_is_pinned_where_the_draws_reach():
+    sim = simulate_field(FieldSpec(decks=300, players=60, seed=4, cards=()))
+    assert field_profile(sim.field).players == 52  # pinned: the player draws of this seed
+    entries = sim.field.entries
+    second = next(index for index, entry in enumerate(entries) if entry.tid == "sim-t0001")
+    assert entries[second].started_at == 1_700_086_400  # pinned: START plus one day for the second tournament
