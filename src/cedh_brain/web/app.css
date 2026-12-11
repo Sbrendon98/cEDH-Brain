@@ -311,3 +311,24 @@ footer { padding: 1.25rem max(1rem, calc((100vw - 80rem) / 2)) 2rem; color: var(
 }
 
 .stat .value.na { font-size: 1.1rem; }
+
+.load-screen .cols { align-items: start; margin-top: .5rem; }
+.load-screen textarea { min-height: 10rem; }
+.saved-list h2 { font-size: 1.1rem; margin-bottom: .4rem; }
+.deck-actions { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; margin-bottom: .75rem; font-size: .92rem; }
+.deck-actions details { margin-left: auto; }
+
+.package-hero { margin-bottom: .5rem; }
+.package-hero .stat-row { margin-top: .75rem; }
+
+.pager { display: flex; gap: .35rem; align-items: center; margin: .5rem 0; flex-wrap: wrap; }
+.pager-state { color: var(--text-mute); font-size: .82rem; padding: 0 .35rem; font-variant-numeric: tabular-nums; }
+.combo-thumb { width: 2.2rem; height: 3.06rem; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-2); display: block; object-fit: cover; }
+.combo-cards { display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
+.thumbbtn { border: 0; background: none; padding: 0; cursor: pointer; }
+.bestlist .cut { color: var(--ok); font-weight: 600; }
+
+.panel-art { display: flex; justify-content: center; margin-bottom: .5rem; }
+.panel-art .art-slot { max-width: 180px; width: 100%; }
+.combo-list li { border-bottom: 1px solid var(--border); padding: .45rem 0; }
+.thumb-holder { display: inline-flex; }

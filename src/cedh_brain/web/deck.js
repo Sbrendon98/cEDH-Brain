@@ -9,6 +9,29 @@
   const why = row => (row.reasons && row.reasons.length ? row.reasons[0] : "no games with a known record");
   const GROUP_NOTE = "Rating words and differences are associated with the field's results, never a cause.";
 
+function pips(colors) {
+  return colors.map(color => h("span", { class: `pip pip-${color}`, title: color === "C" ? "colourless" : color }, color));
+}
+
+function cardImage(c) {
+  const box = h("figure", { class: "art-slot", style: "margin:0" });
+  if (c.image_uri) {
+  const img = h("img", { src: c.image_uri, alt: `${c.name} card image`, width: "210", height: "293", loading: "lazy" });
+  img.onerror = () => { img.replaceWith(imagePlaceholder(c)); };
+  box.append(img);
+  } else box.append(imagePlaceholder(c));
+  return box;
+}
+
+function imagePlaceholder(c) {
+  return h("div", { class: "placeholder", "data-placeholder": "true", role: "img",
+    "aria-label": `${c.name}, colour identity ${((c.color_identity || []).join(" ")) || "colourless"}` },
+  h("strong", {}, c.name),
+  h("div", { class: "pips" }, ...pips(c.color_identity || [])),
+  c.scryfall_uri ? h("a", { href: c.scryfall_uri, target: "_blank", rel: "noopener" }, "View on Scryfall") : h("span", {}, "no image available"));
+}
+
+
   /* ------------------------------------------------------------ screen 1: load */
 
   App.screens.load = async () => {
@@ -30,11 +53,18 @@
         message.replaceChildren(errorBox(error), h("p", { class: "muted" }, error.status === 422 || error.status === 400 ? IMPORT_HINT : ""));
       }
     };
-    return h("div", {}, h("h1", {}, "Load a deck"), form, message, savedDecks(listing), lookup());
+    return h("div", { class: "load-screen" },
+      h("header", { class: "page-head" },
+        h("h1", { class: "page-title" }, "Load a deck"),
+        h("p", { class: "page-sub" }, "Paste a Moxfield, Archidekt or EDHTop16 link, or the deck list as text — or open one of your saved decks.")),
+      h("div", { class: "cols" },
+        h("section", { class: "card", id: "load-card" }, form, message),
+        h("section", { class: "card", id: "saved" }, savedDecks(listing))),
+      lookup());
   };
 
   function savedDecks(listing) {
-    const out = h("section", { class: "block", id: "saved" }, h("h2", {}, "Your saved decks"));
+    const out = h("div", { class: "saved-list" }, h("h2", {}, "Your saved decks"));
     if (!listing.decks.length) {
       out.append(h("p", { class: "muted" }, "No saved decks yet. Show the statistics of a deck above, then choose “Save as my deck”."));
     } else {
@@ -109,11 +139,14 @@
     const draft = !isPreview && !readOnly && localStorage.getItem(draftKey(id, version));
 
     const data = { deck, ratings: null, stats: null, combosFallback: null, summary: null };
+    const cardGroupsShown = new Set();
+    const comboPages = {};
+    const thumbCache = new Map();
     const root = h("div", { class: "deck-screen" });
     const dash = dashboard();
-    root.append(actions(), dash, App.sectionLinks([["cards", "Cards"], ["legality", "Legality"], ["ratings", "Ratings"], ["insights", "Insights"], ["combos", "Combos"], ["composition", "Composition"], ["mana", "Mana and hands"], ["associations", "Associations"]]));
+    root.append(actions(), dash, App.sectionLinks([["cards", "Cards"], ["bestlists", "Top decklists"], ["legality", "Legality"], ["ratings", "Ratings"], ["insights", "Insights"], ["combos", "Combos"], ["composition", "Composition"], ["mana", "Mana and hands"], ["associations", "Associations"]]));
     const sections = {};
-    for (const [key, title] of [["cards", "Cards"], ["legality", "Legality"], ["ratings", "Card ratings"], ["insights", "Insights"], ["combos", "Combos against the field"], ["composition", "Composition against the field"], ["mana", "Mana and opening hands"], ["associations", "Associations"]]) {
+    for (const [key, title] of [["cards", "Cards"], ["bestlists", "Top decklists"], ["legality", "Legality"], ["ratings", "Card ratings"], ["insights", "Insights"], ["combos", "Known combos"], ["composition", "Composition against the field"], ["mana", "Mana and opening hands"], ["associations", "Associations"]]) {
       sections[key] = h("section", { class: "block", id: `sec-${key}`, tabindex: "-1" }, h("h2", {}, title), h("p", { class: "muted" }, "Loading…"));
       root.append(sections[key]);
     }
@@ -124,8 +157,8 @@
     renderCards();
     get(`/api/analysis/summary?${refQuery}`).then(summary => {
       data.summary = summary;
-      if (current()) renderDashboard();
-    }).catch(error => fail(["dashboard"], error));
+      if (current()) { renderDashboard(); renderBestLists(); }
+    }).catch(error => fail(["bestlists"], error));
     get(`/api/analysis/ratings?${refQuery}`).then(ratings => {
       data.ratings = ratings;
       if (current()) App.setProvenance(ratings.provenance);
@@ -143,7 +176,7 @@
       const box = h("section", { class: "card dashboard", id: "dashboard" },
         h("div", { class: "art", id: "dash-art" }, h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Loading the commander…")),
         h("div", { class: "dash-main" },
-          h("div", { class: "commander-line", id: "dash-commander" }, ""),
+          h("div", { class: "commander-line", id: "dash-commander-line" }, ""),
           h("h1", { id: "dash-title" }, name || "Deck",
             isPreview ? h("span", { class: "readonly", id: "readonly-mark" }, "read-only preview")
               : readOnly ? h("span", { class: "readonly", id: "readonly-mark" }, `read-only: version ${version} of ${latest}`)
@@ -172,7 +205,7 @@
         const art = box.querySelector("#dash-art");
         const cards = s.commander_cards || [];
         art.replaceChildren(...(cards.length ? cards.map(cardImage) : [h("p", { class: "empty" }, "No commander known.")]));
-        const line = box.querySelector("#dash-commander");
+        const line = box.querySelector("#dash-commander-line");
         const pairLabel = cards.length > 1 ? h("span", { class: "badge" }, "A / B") : "";
         line.replaceChildren(...cards.flatMap(c => [h("span", { class: "pips" }, ...pips(c.color_identity || [])), h("span", {}, c.name)]), pairLabel);
       }
@@ -261,28 +294,6 @@
         h("div", { class: "sub" }, "recorded matches"));
     }
 
-    function pips(colors) {
-      return colors.map(color => h("span", { class: `pip pip-${color}`, title: color === "C" ? "colourless" : color }, color));
-    }
-
-    function cardImage(c) {
-      const box = h("figure", { class: "art-slot", style: "margin:0" });
-      if (c.image_uri) {
-        const img = h("img", { src: c.image_uri, alt: `${c.name} card image`, width: "210", height: "293", loading: "lazy" });
-        img.onerror = () => { img.replaceWith(imagePlaceholder(c)); };
-        box.append(img);
-      } else box.append(imagePlaceholder(c));
-      return box;
-    }
-
-    function imagePlaceholder(c) {
-      return h("div", { class: "placeholder", "data-placeholder": "true", role: "img",
-          "aria-label": `${c.name}, colour identity ${((c.color_identity || []).join(" ")) || "colourless"}` },
-        h("strong", {}, c.name),
-        h("div", { class: "pips" }, ...pips(c.color_identity || [])),
-        c.scryfall_uri ? h("a", { href: c.scryfall_uri, target: "_blank", rel: "noopener" }, "View on Scryfall") : h("span", {}, "no image available"));
-    }
-
     /* ---- the actions row under the dashboard ---- */
     function actions() {
       const actions = h("p", { class: "row" });
@@ -358,7 +369,11 @@
         const entries = groups.get(group);
         const count = entries.reduce((n, e) => n + e.quantity, 0);
         body.push(h("h3", {}, `${group} (${count})`));
-        body.push(table(null, ["Qty", "Card", "Play rate in the field", "Rating", "Win difference"], entries.map(entry => cardRow(entry, rows.get(front(entry.name))))));
+        const shown = cardGroupsShown.has(group) ? entries : entries.slice(0, 12);
+        body.push(table(null, ["Qty", "Card", "Play rate in the field", "Rating", "Win difference"], shown.map(entry => cardRow(entry, rows.get(front(entry.name))))));
+        if (entries.length > shown.length)
+          body.push(h("button", { type: "button", class: "btn small show-all", onclick: () => { cardGroupsShown.add(group); renderCards(); } },
+            `Show all ${plural(entries.length, "card")} in ${group}`));
       }
       fill("cards", ...body);
     }
@@ -380,6 +395,32 @@
         const detail = await get(`/api/analysis/card?${refQuery}&name=${enc(cardName)}`);
         App.openPanel(opener, h("h2", {}, detail.card.name), ...cardPanel(detail));
       } catch (error) { App.openPanel(opener, h("h2", {}, cardName), errorBox(error)); }
+    }
+
+    /* ---- the commander's best tournament lists ---- */
+    function renderBestLists() {
+      const lists = (data.summary && data.summary.best_lists) || [];
+      const body = [h("p", { class: "muted" }, "The best recorded results of this commander's tournaments, by the standings themselves (counted). Open one as a read-only preview, or take it into the compare screen.")];
+      if (!lists.length) body.push(h("p", { class: "empty" }, na("no complete deck lists of this commander in the window")));
+      else body.append(h("div", { class: "tablewrap" }, table(null, ["Player", "Tournament", "Date", "Size", "Record", ""], lists.map(item => [
+        item.player || na("unknown player"),
+        item.tournament,
+        item.started || na("undated"),
+        String(item.tournament_size),
+        item.record === null ? na("no record") : h("span", {}, item.record, item.cut ? h("span", { class: "cut" }, " · top cut") : ""),
+        h("span", { class: "row" },
+          h("button", { type: "button", class: "btn small open-list", onclick: () => useList(item, false) }, "Open"),
+          h("button", { type: "button", class: "btn small compare-list", onclick: () => useList(item, true) }, "Compare")),
+      ]))));
+      fill("bestlists", ...body);
+    }
+
+    async function useList(item, compare) {
+      try {
+        const entry = await get(`/api/decks/entry?tid=${enc(item.tid)}&player=${enc(item.player_id)}`);
+        App.setProvenance(null);
+        location.hash = compare ? `#/compare?first=preview:${enc(entry.token)}` : `#/preview/${enc(entry.token)}`;
+      } catch (error) { fill("bestlists", errorBox(error)); }
     }
 
     /* ---- legality ---- */
@@ -441,15 +482,48 @@
       const body = [h("p", { class: "muted" }, `From ${own.source}, retrieved ${own.retrieved_at.slice(0, 10)}. Figures are counted over ${plural(own.field_decks, "field deck")} of this commander; win rates are estimates and associated with the combo, not caused by it.`),
         h("p", {}, `Counts: ${own.counts.included} in the deck, ${own.counts.one_missing} one card away, ${own.counts.two_missing} two cards away`, h("span", { class: "kind kind-counted" }, "counted"))];
       for (const [key, title] of [["included", "In the deck"], ["one_missing", "One card away"], ["two_missing", "Two cards away"]]) {
-        body.push(h("h3", {}, `${title} (${own[key].length})`));
-        body.push(own[key].length ? h("ul", { class: "plain" }, own[key].map(comboItem)) : h("p", {}, na("none")));
+        const items = own[key];
+        body.push(h("h3", {}, `${title} (${items.length})`));
+        if (!items.length) { body.push(h("p", {}, na("none"))); continue; }
+        const page = comboPages[key] || 0;
+        const pages = Math.ceil(items.length / 8);
+        body.push(h("ul", { class: "plain combo-list" }, items.slice(page * 8, page * 8 + 8).map(comboItem)));
+        body.push(App.pagerNav(page, pages, next => { comboPages[key] = next; renderCombos(); }, `${title} pages`));
       }
       fill("combos", ...body);
     }
 
+    function cardThumbButton(name) {
+      return h("button", { type: "button", class: "thumbbtn", "aria-label": `Show ${name} details`, onclick: event => openCard(name, event.currentTarget) }, thumb(name));
+    }
+
+    function thumb(name) {
+      const front = name.split(" // ")[0];
+      if (thumbCache.has(name)) return thumbImg(front, thumbCache.get(name));
+      const holder = h("span", { class: "badge", role: "img", "aria-label": `${front} thumbnail loading` }, front.slice(0, 14));
+      thumbCache.set(name, null);
+      get(`/api/analysis/card?${refQuery}&name=${enc(name)}`).then(detail => {
+        const card = detail.card && detail.card.found ? detail.card : null;
+        thumbCache.set(name, card);
+        holder.replaceChildren(thumbImg(front, card));
+      }).catch(() => { /* the name badge stays */ });
+      return holder;
+    }
+
+    function thumbImg(front, card) {
+      if (!card || !card.image_uri) return h("span", { class: "combo-thumb", "data-placeholder": "true", "aria-hidden": "true", title: front });
+      const img = h("img", { class: "combo-thumb", src: card.image_uri, alt: "", loading: "lazy", width: "35", height: "49", title: front });
+      img.onerror = () => img.replaceWith(h("span", { class: "combo-thumb", "data-placeholder": "true", "aria-hidden": "true", title: front }));
+      return img;
+    }
+
     function comboItem(item) {
       const f = item.field;
-      const line = h("div", {}, h("strong", {}, item.cards.join(" + ")), item.templates.length ? h("em", {}, ` + ${item.templates.join(", ")}`) : "", " ", h("span", { class: "badge" }, item.status));
+      const line = h("div", { class: "combo-cards" },
+        item.cards.map(cardThumbButton),
+        h("strong", {}, item.cards.join(" + ")),
+        item.templates.length ? h("em", {}, ` + ${item.templates.join(", ")}`) : "",
+        " ", h("span", { class: "badge" }, item.status));
       const rows = [];
       if (item.missing.length) rows.push(h("div", {}, "Missing: ", item.missing.map(m => `${m.name} (${m.play_rate === null ? "no field figure" : `${pct(m.play_rate)} of decks`}${m.rating ? `, rated ${m.rating}` : ""})`).join("; ")));
       if (f) {
@@ -536,7 +610,7 @@
     const c = detail.card, u = detail.usage;
     const out = [];
     if (!c.found) out.push(h("p", { class: "note" }, na(c.reason)));
-    else out.push(h("p", {}, `${c.mana_cost || ""} ${c.type_line}`), h("div", { class: "oracle" }, c.oracle_text || "(no rules text)"),
+    else out.push(h("div", { class: "panel-art" }, cardImage(c)), h("p", {}, `${c.mana_cost || ""} ${c.type_line}`), h("div", { class: "oracle" }, c.oracle_text || "(no rules text)"),
       h("p", { class: "muted" }, `Commander legality: ${(c.legalities && c.legalities.commander) || "unknown"}; colour identity: ${c.color_identity.join("") || "colourless"}`));
     out.push(h("h3", {}, "In this deck's field"));
     if (!u) out.push(h("p", {}, na(detail.usage_reason || "no field figures")));

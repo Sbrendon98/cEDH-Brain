@@ -285,6 +285,17 @@ const App = (() => {
     else if (event.key === "?" && !document.getElementById("shortcuts")) { shortcutsDialog(); event.preventDefault(); }
   });
 
+  /* ---- pagination: slices of a long list, with a « ‹ n/m › » nav ---- */
+  function pagerNav(page, pages, go, label) {
+    if (pages <= 1) return "";
+    const button = (text, target, disabled, title) => h("button", { type: "button", class: "btn small",
+      disabled: disabled ? "" : null, "aria-label": title, onclick: () => target !== null && go(target) }, text);
+    return h("nav", { class: "pager", "aria-label": label || "Pages" },
+      button("«", 0, page === 0, "First page"), button("‹", page - 1, page === 0, "Previous page"),
+      h("span", { class: "pager-state" }, `page ${page + 1} of ${pages}`),
+      button("›", page + 1, page >= pages - 1, "Next page"), button("»", pages - 1, page >= pages - 1, "Last page"));
+  }
+
   function sectionLinks(items) {
     return h("nav", { class: "tabs", "aria-label": "Sections of this screen" }, items.map(([id, label]) => h("a", { href: `#sec-${id}`, onclick: e => { e.preventDefault(); const t = document.getElementById(`sec-${id}`); if (t) { t.scrollIntoView(); t.focus({ preventScroll: true }); } } }, label)));
   }
@@ -302,6 +313,6 @@ const App = (() => {
 
   const deltaClass = v => (v > 0 ? "delta-up" : v < 0 ? "delta-down" : "delta-flat");
 
-Object.assign(app, { h, get, post, api, ApiFail, filterQuery, enc, na, kindTag, pct, pts, signed, figure, deltaClass, filterControls, interval, rateFigure, deltaFigure, table, front, plural, ageText, errorBox, setProvenance, renderBar, route, openPanel, closePanel, sectionLinks, boot, main, applyTheme, currentTheme, toggleTheme });
+Object.assign(app, { h, get, post, api, ApiFail, filterQuery, enc, na, kindTag, pct, pts, signed, figure, deltaClass, filterControls, pagerNav, interval, rateFigure, deltaFigure, table, front, plural, ageText, errorBox, setProvenance, renderBar, route, openPanel, closePanel, sectionLinks, boot, main, applyTheme, currentTheme, toggleTheme });
   return app;
 })();

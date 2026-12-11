@@ -22,8 +22,8 @@ def field_decks(page):
 def test_the_page_is_served_with_its_files_and_asks_nothing_of_the_internet(page):
     show(page)
     assert page.title() == "cEDH brain"
-    outside = [url for _, url in page.requests if not url.startswith(page.base)]
-    assert outside == [], "no script, font or image comes from another host"
+    # Card images come straight from the card data's image host (the owner's decision); nothing else may.
+    assert set(page.remote_kinds) <= {"image"}, f"only card images may come from another host: {page.remote_kinds}"
     assert page.errors == []
     assert {url.rsplit("/", 1)[-1] for _, url in page.requests if "/static/" in url} >= {"app.css", "ui.js", "deck.js"}
 
