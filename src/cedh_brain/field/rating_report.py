@@ -6,6 +6,7 @@ from ``ratings`` and ``insights``; associations from ``associations`` (card pair
 the counts of tests run, passed and confirmed. Every number is labelled exact (counts of saved records) or estimate
 (modelled, shrunk or tested). A failed combo request is reported and the rest of the report still prints; only the
 plan 3 errors are caught, so an internal bug propagates.
+The deck's own combos, with the field's numbers for each, are the last section (``deck_combos``).
 """
 from __future__ import annotations
 
@@ -14,12 +15,13 @@ from pathlib import Path
 
 from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.cards.store import CardStore
-from cedh_brain.combos import UnexpectedComboResponse
+from cedh_brain.combos import ComboReport, UnexpectedComboResponse
 from cedh_brain.commanders import commander_label, commander_names
 from cedh_brain.deckstats.composition import composition
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.associations import Build, builds, card_pairs, combo_associations, staple_cards
 from cedh_brain.field.composition import FieldComposition, Spread, field_composition
+from cedh_brain.field.deck_combos import DeckCombos, deck_combo_lines, deck_combos, deck_combos_dict, load_deck_combos
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
 from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
@@ -34,6 +36,14 @@ from cedh_brain.snapshot import Snapshot
 WEAK_FIELD = 100
 NO_RATINGS = 30
 PAIR_LIMIT = 10
+ASSOCIATIONS_RELATION = (
+    "the combo lines here are the associations that passed their guard; every combo of this deck with its field play "
+    "rate is under Combos against the field"
+)
+ASSOCIATIONS_RELATION_UNAVAILABLE = (
+    "the combo lines here are the associations that passed their guard; the deck's combos are not listed under "
+    "Combos against the field: its request failed (see its no combo rows line)"
+)
 
 
 def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
@@ -56,6 +66,7 @@ class RatingReport:
     combos_unavailable: str | None
     credits: tuple[str, ...]
     against_field: FieldComposition | None = None
+    deck_combos: DeckCombos | None = None
 
     # ---- text
 
@@ -153,6 +164,7 @@ class RatingReport:
             lines.append(f"Combos unavailable: {self.combos_unavailable}")
         elif self.combos is not None:
             lines.append(_family_count("combos", self.combos))
+            lines.append(ASSOCIATIONS_RELATION_UNAVAILABLE if self.deck_combos.reason else ASSOCIATIONS_RELATION)
             lines += self._combo_lines()
         lines += self._build_lines()
         return lines
@@ -203,6 +215,11 @@ class RatingReport:
     def _composition_lines(self) -> list[str]:
         return composition_lines(self.against_field, len(self.field))
 
+    def _deck_combo_lines(self) -> list[str]:
+        if self.deck_combos is None:  # computed only for a field of NO_RATINGS decks or more
+            return [f"not enough data ({len(self.field)} decks)"]
+        return deck_combo_lines(self.deck_combos)
+
     def sections(self) -> list[tuple[str, str, list[str]]]:
         return [
             ("Field", "exact", self._field_lines()),
@@ -210,6 +227,7 @@ class RatingReport:
             ("Card ratings", "estimate", self._rating_lines()),
             ("Insights", "estimate", self._insight_lines()),
             ("Associations", "estimate", self._association_lines()),
+            ("Combos against the field", "estimate", self._deck_combo_lines()),
         ]
 
     def to_dict(self) -> dict:
@@ -532,11 +550,23 @@ def _to_dict(report: RatingReport) -> dict:
         },
         "credits": list(report.credits),
         "composition": _composition_dict(report.against_field),
+        "deck_combos": deck_combos_dict(report.deck_combos),
     }
 
 
 def _no_commander() -> ImportFailed:
     return ImportFailed("the deck names no commander")
+
+
+def _pool_associations(
+    field: CommanderField, combo_cache: Path, fetch, refresh: bool
+) -> tuple[FamilyResult | None, str | None]:
+    """The field's pool combos as associations; a failed request is its reason, and the rest of the report prints."""
+    try:
+        report = field_combos(field, combo_cache, fetch, refresh)
+    except (ImportFailed, UnexpectedComboResponse) as error:
+        return None, str(error)
+    return combo_associations(field, report), None
 
 
 def rating_report(
@@ -562,22 +592,19 @@ def rating_report(
     combos: FamilyResult | None = None
     group_builds: tuple[Build, ...] = ()
     combos_unavailable: str | None = None
-    used_combos = False
+    own: DeckCombos | None = None
+    deck_report: ComboReport | None = None
     if len(field) >= NO_RATINGS:
         pairs = card_pairs(field)
         group_builds = builds(field)
-        try:
-            combos_report = field_combos(field, combo_cache, fetch, refresh_combos)
-        except (ImportFailed, UnexpectedComboResponse) as error:
-            combos_unavailable = str(error)
-        else:
-            used_combos = True
-            combos = combo_associations(field, combos_report)
+        combos, combos_unavailable = _pool_associations(field, combo_cache, fetch, refresh_combos)
+        deck_report, deck_unavailable = load_deck_combos(deck, combo_cache, fetch, refresh_combos)
+        own = deck_combos(field, deck, deck_report, deck_unavailable)
     resolved = resolve_deck(deck, store)  # every deck name looked up in one call, as plan 3 does
     composed = field_composition(field, composition(resolved), store.get_many) if len(field) >= NO_RATINGS else None
     warnings = tuple(legality_warnings(deck, store))
     credits = [TOP_DECK_CREDIT]
-    if used_combos:
+    if combos is not None or deck_report is not None:
         credits.append(COMBO_CREDIT)
     credits.append(CARD_CREDIT)
     return RatingReport(
@@ -594,4 +621,5 @@ def rating_report(
         combos_unavailable=combos_unavailable,
         credits=tuple(credits),
         against_field=composed,
+        deck_combos=own,
     )

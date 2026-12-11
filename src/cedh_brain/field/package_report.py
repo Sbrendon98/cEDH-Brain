@@ -15,7 +15,7 @@ from cedh_brain.field.elsewhere import NO_POOLED_AVERAGE, Elsewhere, ElsewhereRo
 from cedh_brain.field.field import DEFAULT_WINDOW_DAYS, build_field
 from cedh_brain.field.insights import percent
 from cedh_brain.field.package import NEEDS_PLAYERS, Comparison, PackageResult, analyse_package
-from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_line
+from cedh_brain.field.presentation import TOP_DECK_CREDIT, WORDING, day_text, round_value, window_text
 from cedh_brain.field.ratings import points
 from cedh_brain.field.results import BEST_RESULTS_LIMIT, BestResult, best_results
 from cedh_brain.field.summary import Figure
@@ -23,26 +23,26 @@ from cedh_brain.field.trend import PackageTrend, Rate, TrendSlice, package_trend
 from cedh_brain.snapshot import Snapshot
 
 
-def _count(count: int, word: str) -> str:
+def count_text(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def _players(count: int) -> str:
-    return _count(count, "player")
+def players_text(count: int) -> str:
+    return count_text(count, "player")
 
 
 def _win_sample(figure: Figure) -> str:
-    wins, games = _count(int(figure.numerator), "win"), _count(int(figure.denominator), "game")
-    return f"{wins} of {games} from {_players(figure.players)}"
+    wins, games = count_text(int(figure.numerator), "win"), count_text(int(figure.denominator), "game")
+    return f"{wins} of {games} from {players_text(figure.players)}"
 
 
 def _score_sample(figure: Figure) -> str:
-    cuts = _count(round(figure.numerator), "cut")
-    return f"{cuts} of {figure.denominator:.1f} expected from {_players(figure.players)}"
+    cuts = count_text(round(figure.numerator), "cut")
+    return f"{cuts} of {figure.denominator:.1f} expected from {players_text(figure.players)}"
 
 
 @dataclass(frozen=True)
-class _Kind:
+class Kind:
     """How one comparison reads: its figure, its difference, its unit, and why a figure can be unknown."""
 
     show: Callable[[float], str]
@@ -52,8 +52,8 @@ class _Kind:
     sample: Callable[[Figure], str]
 
 
-WIN = _Kind(percent, points, "points", "no games with a known record", _win_sample)
-SCORE = _Kind(
+WIN = Kind(percent, points, "points", "no games with a known record", _win_sample)
+SCORE = Kind(
     lambda value: f"{value:.1f}",
     lambda value: f"{value:+.1f}",
     "score points",
@@ -67,7 +67,7 @@ SIDE_NO_INTERVAL = f"no interval, {NEEDS_PLAYERS}"
 
 def _figure_text(
     figure: Figure,
-    kind: _Kind,
+    kind: Kind,
     empty_side: str = "no decks on this side",
     no_interval: str = "no interval, fewer than two players",
 ) -> str:
@@ -78,14 +78,14 @@ def _figure_text(
     return f"{kind.show(figure.value)} ({spread}; {kind.sample(figure)}; estimate)"
 
 
-def _difference_text(comparison: Comparison, kind: _Kind) -> str:
+def difference_text(comparison: Comparison, kind: Kind) -> str:
     if comparison.delta is None:
         return f"n/a ({comparison.reason})"
     spread = f"95% interval {kind.show_difference(comparison.low)} to {kind.show_difference(comparison.high)}"
     return f"{kind.show_difference(comparison.delta)} {kind.unit} ({spread}; estimate)"
 
 
-def _percent_or(value: float | None, reason: str) -> str:
+def percent_or(value: float | None, reason: str) -> str:
     return f"n/a ({reason})" if value is None else percent(value)
 
 
@@ -129,12 +129,12 @@ def _best_line(item: BestResult) -> str:
 
 
 def _row_line(row: ElsewhereRow) -> str:
-    play = _percent_or(row.play_rate, "the field has no decks")
+    play = percent_or(row.play_rate, "the field has no decks")
     return (
         f"  {row.label}: {row.decks} matching of {row.field_decks} decks (counted; play rate {play}); "
-        f"{_players(row.players)} (counted); evidence {row.evidence or 'none'}; "
-        f"win rate difference {_difference_text(row.win, WIN)}; "
-        f"conversion score difference {_difference_text(row.conversion, SCORE)}"
+        f"{players_text(row.players)} (counted); evidence {row.evidence or 'none'}; "
+        f"win rate difference {difference_text(row.win, WIN)}; "
+        f"conversion score difference {difference_text(row.conversion, SCORE)}"
     )
 
 
@@ -182,10 +182,7 @@ class PackageReport:
         return lines
 
     def _window_line(self) -> str:
-        if self.span is None:
-            return "window: no tournaments in the window (exact)"
-        days = "all time" if self.since_days is None else f"last {self.since_days} days"
-        return window_line(self.span[0], self.span[1], days)
+        return window_text(self.span, self.since_days)
 
     def _size_line(self) -> str:
         if self.min_players is None:
@@ -219,7 +216,7 @@ class PackageReport:
                 f"{label}, matching decks: {_figure_text(comparison.with_, kind, no_interval=SIDE_NO_INTERVAL)}",
                 f"{label}, rest of the field: {_figure_text(comparison.rest, kind, no_interval=SIDE_NO_INTERVAL)}",
                 f"{label}, field average (includes the matching decks): {_figure_text(average, kind, 'no decks in the field')}",
-                f"{label} difference, matching minus rest: {_difference_text(comparison, kind)}",
+                f"{label} difference, matching minus rest: {difference_text(comparison, kind)}",
             ]
         lines.append(f"reading: {result.reading}")
         return lines
@@ -280,7 +277,7 @@ def package_report(
 
 # ---- plain data
 
-def _figure_dict(figure: Figure) -> dict:
+def figure_dict(figure: Figure) -> dict:
     return {
         "value": round_value(figure.value),
         "low": round_value(figure.low),
@@ -292,10 +289,10 @@ def _figure_dict(figure: Figure) -> dict:
     }
 
 
-def _comparison_dict(comparison: Comparison) -> dict:
+def comparison_dict(comparison: Comparison) -> dict:
     return {
-        "matching": _figure_dict(comparison.with_),
-        "rest": _figure_dict(comparison.rest),
+        "matching": figure_dict(comparison.with_),
+        "rest": figure_dict(comparison.rest),
         "difference": {
             "value": round_value(comparison.delta),
             "low": round_value(comparison.low),
@@ -359,8 +356,8 @@ def _row_dict(row: ElsewhereRow) -> dict:
         "field_decks": row.field_decks,
         "play_rate": round_value(row.play_rate),
         "players": row.players,
-        "win_rate": _comparison_dict(row.win),
-        "conversion_score": _comparison_dict(row.conversion),
+        "win_rate": comparison_dict(row.win),
+        "conversion_score": comparison_dict(row.conversion),
         "evidence": row.evidence,
     }
 
@@ -401,10 +398,10 @@ def _to_dict(report: PackageReport) -> dict:
         "package": _package_dict(result),
         "matching_versus_rest": {
             "reading": result.reading,
-            "win_rate": {**_comparison_dict(result.win), "field_average": _figure_dict(result.field_win)},
+            "win_rate": {**comparison_dict(result.win), "field_average": figure_dict(result.field_win)},
             "conversion_score": {
-                **_comparison_dict(result.conversion),
-                "field_average": _figure_dict(result.field_conversion),
+                **comparison_dict(result.conversion),
+                "field_average": figure_dict(result.field_conversion),
             },
         },
         "trend": _trend_dict(report.trend),

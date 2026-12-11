@@ -167,20 +167,42 @@ def analyse_package(
     return analyse_roles(field, package_roles(field.commanders, include, exclude, any_))
 
 
-def analyse_roles(field: CommanderField, roles: Roles) -> PackageResult:
-    """The same analysis for roles already checked by ``package_roles``; every caller shares this estimator."""
+@dataclass(frozen=True)
+class FieldCards:
+    """What every analysis of one field shares: the entry items, the cards its decks run, and the field's totals."""
+
+    items: EntryItems
+    seen: frozenset[str]
+    win_totals: Sums
+    cut_totals: Sums
+    field_win: Figure
+    field_conversion: Figure
+
+
+def field_cards(field: CommanderField) -> FieldCards:
     items = entry_items(field)
-    positions = [i for i, entry in enumerate(field.entries) if roles.matches(entry)]
-    matching = [field.entries[i] for i in positions]
-    seen = set().union(*(entry.cards for entry in field.entries))
-    never_seen = tuple(sorted(name for name in (*roles.include, *roles.exclude, *roles.any_) if name not in seen))
-    return _result(field, items, positions, roles, matching, never_seen)
-
-
-def _result(field, items: EntryItems, positions, roles: Roles, matching, never_seen) -> PackageResult:
     everything = range(len(field.entries))
     win_totals = cluster_sums(items.keys, items.win, everything)
     cut_totals = cluster_sums(items.keys, items.conversion, everything)
+    seen = frozenset().union(*(entry.cards for entry in field.entries))
+    return FieldCards(items, seen, win_totals, cut_totals, win_figure(win_totals), conversion_figure(cut_totals))
+
+
+def analyse_roles(field: CommanderField, roles: Roles, shared: FieldCards | None = None) -> PackageResult:
+    """The same analysis for roles already checked by ``package_roles``; every caller shares this estimator.
+
+    ``shared`` is the field's ``field_cards``, for a caller that analyses many roles of one field.
+    """
+    shared = field_cards(field) if shared is None else shared
+    positions = [i for i, entry in enumerate(field.entries) if roles.matches(entry)]
+    matching = [field.entries[i] for i in positions]
+    unseen = (*roles.include, *roles.exclude, *roles.any_)
+    never_seen = tuple(sorted(name for name in unseen if name not in shared.seen))
+    return _result(field, shared, positions, roles, matching, never_seen)
+
+
+def _result(field, shared: FieldCards, positions, roles: Roles, matching, never_seen) -> PackageResult:
+    items = shared.items
     win_taken = cluster_sums(items.keys, items.win, positions)
     cut_taken = cluster_sums(items.keys, items.conversion, positions)
     decks, size = len(positions), len(field.entries)
@@ -194,10 +216,10 @@ def _result(field, items: EntryItems, positions, roles: Roles, matching, never_s
         share=proportion(decks, size),
         players=len({items.keys[i] for i in positions}),
         games=sum(x for _, x in win_taken.values()),
-        win=_comparison(win_totals, win_taken, lone_value=True),
-        field_win=win_figure(win_totals),
-        conversion=_comparison(cut_totals, cut_taken, CONVERSION_SCALE),
-        field_conversion=conversion_figure(cut_totals),
+        win=_comparison(shared.win_totals, win_taken, lone_value=True),
+        field_win=shared.field_win,
+        conversion=_comparison(shared.cut_totals, cut_taken, CONVERSION_SCALE),
+        field_conversion=shared.field_conversion,
         evidence=evidence_word(decks),
         evidence_rule=EVIDENCE_RULE,
         any_decks={name: sum(name in entry.cards for entry in matching) for name in roles.any_},
