@@ -8,7 +8,6 @@ survivors with their line numbers, and exits with the tool's own exit code.
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
@@ -270,21 +269,50 @@ def _scan_total(mutator: str, path: str, spawn: Callable) -> tuple[int | None, s
     return total, None
 
 
+# Flags the mutator takes without a value; every other flag consumes the next token as its value, so a
+# value with spaces in it stays one passthrough item and never becomes a file name.
+BOOLEAN_FLAGS = frozenset(
+    {"--scan", "--mutate-all", "--no-coverage", "--changed", "--since-last-run", "--use-existing-coverage",
+     "--reuse-coverage", "--verbose", "-h", "--help"}
+)
+
+
+def split_argv(argv: list[str]) -> tuple[str, list[str], list[str]]:
+    """(mutator, files, passthrough flags) from the command line, with every flag's value kept attached."""
+    mutator = DEFAULT_MUTATOR
+    files: list[str] = []
+    passthrough: list[str] = []
+    pending: list[str] = []
+    tokens = iter(argv)
+    for token in tokens:
+        if pending:
+            pending.append(token)
+            passthrough.extend(pending)
+            pending = []
+        elif token == "--mutator":
+            mutator = next(tokens, DEFAULT_MUTATOR)
+        elif token == "--":
+            files.extend(tokens)
+        elif token in BOOLEAN_FLAGS or not token.startswith("-"):
+            (passthrough if token.startswith("-") else files).append(token)
+        else:
+            pending = [token]  # an unknown flag: its value (the next token, if any) belongs to it
+    passthrough.extend(pending)  # a trailing flag with no value is passed through as it is
+    return mutator, files, passthrough
+
+
 def main(argv: list[str] | None = None) -> int:
     if argv and ("-h" in argv or "--help" in argv):
         print(HELP, end="")
         return 0
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--mutator", default=DEFAULT_MUTATOR)
-    parser.add_argument("files", nargs="*")
-    args, passthrough = parser.parse_known_args(argv)
-    if not args.files:
+    mutator, files, passthrough = split_argv(list(argv or ()))
+    if not files:
         print(HELP, end="")
         return 2
     return run_files(
-        args.files,
+        files,
         passthrough,
-        args.mutator,
+        mutator,
         out=print,
         terminal=sys.stdout.isatty(),
     )

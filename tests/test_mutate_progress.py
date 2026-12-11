@@ -267,3 +267,22 @@ def test_exit_code_no_files_is_two():
 def test_bar_labels_the_percentage_as_selected_sites():
     assert "42% of 40 selected sites" in mp.render(17, 40, 16, 1, 0)
     assert "selected sites" not in mp.render(0, None, 0, 0, 0)
+
+
+def test_flags_with_values_stay_one_passthrough_item():
+    """--test-command's value must reach the mutator as one item, with the file still the file."""
+    argv = [
+        "--mutator", "MUT", "--no-coverage", "--mutate-all",
+        "--test-command", "pytest -x tests/test_a.py", "src/x.py",
+    ]
+    mutator, files, passthrough = mp.split_argv(argv)
+    assert mutator == "MUT"
+    assert files == ["src/x.py"]
+    assert passthrough == ["--no-coverage", "--mutate-all", "--test-command", "pytest -x tests/test_a.py"]
+
+
+def test_a_value_flag_at_the_end_and_files_after_flags():
+    mutator, files, passthrough = mp.split_argv(["src/a.py", "--timeout-factor", "12", "--verbose"])
+    assert mutator == mp.DEFAULT_MUTATOR
+    assert files == ["src/a.py"]
+    assert passthrough == ["--timeout-factor", "12", "--verbose"]
