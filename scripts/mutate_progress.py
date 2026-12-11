@@ -12,6 +12,7 @@ import argparse
 import re
 import subprocess
 import sys
+import os
 import threading
 import time
 from pathlib import Path
@@ -39,12 +40,16 @@ Exit codes are the mutator's own: 0 all killed, 2 baseline failed,
 3 a mutant survived. Any other exit code is returned as it is.
 """
 
-def _default_mutator() -> str:
-    root = Path(__file__).resolve().parents[1]
-    return str(root / ".tools" / "mutator" / "mutator")
+def default_mutator(start: Path | None = None) -> str:
+    """Nearest runnable .tools/mutator/mutator, walking up to the main repo."""
 
-
-DEFAULT_MUTATOR = _default_mutator()
+    start = Path(start) if start is not None else Path(__file__).resolve().parents[1]
+    fallback = start / ".tools" / "mutator" / "mutator"
+    for candidate in [start, *start.parents]:
+        path = candidate / ".tools" / "mutator" / "mutator"
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return str(fallback)
 
 
 def fmt_elapsed(seconds: float) -> str:
@@ -275,9 +280,11 @@ def main(argv: list[str] | None = None) -> int:
         print(HELP, end="")
         return 0
     parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--mutator", default=DEFAULT_MUTATOR)
+    parser.add_argument("--mutator", default=None)
     parser.add_argument("files", nargs="*")
     args, passthrough = parser.parse_known_args(argv)
+    if args.mutator is None:
+        args.mutator = default_mutator(Path(__file__).resolve().parents[1])
     if not args.files:
         print(HELP, end="")
         return 2

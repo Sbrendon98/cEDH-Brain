@@ -267,3 +267,31 @@ def test_exit_code_no_files_is_two():
 def test_bar_labels_the_percentage_as_selected_sites():
     assert "42% of 40 selected sites" in mp.render(17, 40, 16, 1, 0)
     assert "selected sites" not in mp.render(0, None, 0, 0, 0)
+
+
+def test_default_mutator_walks_up_to_the_nearest_runnable_tool(tmp_path):
+    main = tmp_path / "main"
+    tool = main / ".tools" / "mutator" / "mutator"
+    tool.parent.mkdir(parents=True)
+    tool.write_text("#!/bin/sh\n")
+    tool.chmod(0o755)
+    worktree = main / ".worktrees" / "w"
+    worktree.mkdir(parents=True)
+    assert mp.default_mutator(worktree) == str(tool)
+
+
+def test_default_mutator_skips_a_tool_that_is_not_runnable(tmp_path):
+    main = tmp_path / "main"
+    broken = main / ".worktrees" / "w" / ".tools" / "mutator" / "mutator"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("#!/bin/sh\n")
+    broken.chmod(0o644)  # present but not runnable
+    fixed = main / ".tools" / "mutator" / "mutator"
+    fixed.parent.mkdir(parents=True)
+    fixed.write_text("#!/bin/sh\n")
+    fixed.chmod(0o755)
+    assert mp.default_mutator(main / ".worktrees" / "w") == str(fixed)
+
+
+def test_default_mutator_without_any_tool_returns_the_local_path(tmp_path):
+    assert mp.default_mutator(tmp_path / " nowhere ") == str(tmp_path / " nowhere " / ".tools" / "mutator" / "mutator")
