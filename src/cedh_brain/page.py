@@ -6,6 +6,9 @@ those records, so each carries the number of entries or games behind it.
 from __future__ import annotations
 
 from collections import Counter
+from typing import Iterable
+
+from cedh_brain.commanders import commander_identity, commander_label
 
 from cedh_brain.fieldstats import (
     commander_entries,
@@ -19,7 +22,7 @@ from cedh_brain.fieldstats import (
     selection_gap,
     win_rate,
 )
-from cedh_brain.snapshot import Snapshot, front_face, is_complete
+from cedh_brain.snapshot import Snapshot, is_complete
 
 ATTRIBUTION = "Data provided by TopDeck.gg"
 
@@ -54,9 +57,10 @@ def summary_data(snapshot: Snapshot) -> dict:
     }
 
 
-def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict | None:
-    commander = front_face(commander)
-    pairs = commander_entries(snapshot, commander)
+def commander_data(snapshot: Snapshot, commander: str | Iterable[str], limit: int = 20) -> dict | None:
+    """The report of a commander: a label (``"A / B"``) or the names of its set; only decks of exactly that set."""
+    commanders = commander_identity(commander)
+    pairs = commander_entries(snapshot, commanders)
     stats = entry_stats(pairs)
     if stats is None:
         return None
@@ -71,7 +75,7 @@ def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict 
     all_entries = len(deck_entries(snapshot))
     score = conversion_score(stats)
     return {
-        "commander": commander,
+        "commander": commander_label(commanders),
         "entries": stats.entries,
         "reliable": is_reliable(stats.entries),
         "win rate": _rate(win_rate(stats)),
@@ -81,7 +85,7 @@ def commander_data(snapshot: Snapshot, commander: str, limit: int = 20) -> dict 
         "known cuts": stats.known_cut_entries,
         "conversion score": None if score is None else round(score, 1),
         "expected top cuts": round(stats.expected_top_cuts, 1),
-        "meta share": _rate(meta_share(snapshot, commander)),
+        "meta share": _rate(meta_share(snapshot, commanders)),
         "all entries": all_entries,
         "complete decks": len(complete),
         "cards": cards,

@@ -31,7 +31,7 @@ from cedh_brain.field.shrinkage import REASON_FEW_ITEMS, Shrunk, shrink
 NOT_ENOUGH = "Not enough data"
 REASON_NO_SPREAD = "no measurable spread (every deck with it, or every deck without it, has the same rate)"
 
-Item = tuple[int, int] | None  # (y, x) of one entry, None when the entry has no such item
+Item = tuple[float, float] | None  # (y, x) of one entry, None when the entry has no such item
 Sums = dict[str, tuple[int, int]]  # cluster -> (sum y, sum x)
 
 
@@ -50,7 +50,7 @@ class CardStat:
     name: str
     decks_with: int
     decks_without: int
-    play_rate: float
+    play_rate: float | None  # None without decks in the field: no deck says nothing about a card's play rate
     games_with: int
     games_without: int
     win_rate_with: float | None
@@ -99,14 +99,14 @@ def rules_text(rules: RatingRules) -> str:
     )
 
 
-def _win_item(entry) -> Item:
+def win_item(entry) -> Item:
     if None in (entry.wins, entry.draws, entry.losses):
         return None
     games = entry.wins + entry.draws + entry.losses
     return (entry.wins, games) if games > 0 else None
 
 
-def _add(keys: tuple[str, ...], items: tuple[Item, ...], positions: Iterable[int]) -> Sums:
+def cluster_sums(keys: tuple[str, ...], items: tuple[Item, ...], positions: Iterable[int]) -> Sums:
     sums: Sums = {}
     for position in positions:
         item = items[position]
@@ -117,7 +117,7 @@ def _add(keys: tuple[str, ...], items: tuple[Item, ...], positions: Iterable[int
     return sums
 
 
-def _rest(totals: Sums, taken: Sums) -> Sums:
+def rest_sums(totals: Sums, taken: Sums) -> Sums:
     """The totals with the taken sums removed; a cluster with nothing left is no longer a cluster."""
     rest = dict(totals)
     for key, (taken_y, taken_x) in taken.items():
@@ -132,18 +132,18 @@ def _rest(totals: Sums, taken: Sums) -> Sums:
 def _prepare(field: CommanderField) -> _Prepared:
     entries = field.entries
     keys = tuple(cluster_key(index, entry) for index, entry in enumerate(entries))
-    win = tuple(_win_item(entry) for entry in entries)
+    win = tuple(win_item(entry) for entry in entries)
     cut = tuple(None if entry.cut is None else (int(entry.cut), 1) for entry in entries)
     index: dict[str, list[int]] = {}
     for position, entry in enumerate(entries):
         for name in entry.cards:
             index.setdefault(name, []).append(position)
     everything = range(len(entries))
-    return _Prepared(len(entries), keys, win, cut, _add(keys, win, everything), _add(keys, cut, everything), index)
+    return _Prepared(len(entries), keys, win, cut, cluster_sums(keys, win, everything), cluster_sums(keys, cut, everything), index)
 
 
-def _compare(totals: Sums, taken: Sums) -> Difference:
-    return combine_ratios(ratio_from_cluster_sums(taken), ratio_from_cluster_sums(_rest(totals, taken)))
+def compare_sums(totals: Sums, taken: Sums) -> Difference:
+    return combine_ratios(ratio_from_cluster_sums(taken), ratio_from_cluster_sums(rest_sums(totals, taken)))
 
 
 def _deck_shortfall(decks_with: int, decks_without: int, rules: RatingRules) -> str | None:
@@ -155,19 +155,19 @@ def _deck_shortfall(decks_with: int, decks_without: int, rules: RatingRules) -> 
 
 
 def _measure(prep: _Prepared, positions: list[int], rules: RatingRules) -> _Measure:
-    win_with = _add(prep.keys, prep.win, positions)
+    win_with = cluster_sums(prep.keys, prep.win, positions)
     games_with = sum(x for _, x in win_with.values())
     games_without = sum(x for _, x in prep.win_totals.values()) - games_with
     decks_with = len(positions)
     if _deck_shortfall(decks_with, prep.size - decks_with, rules):
         return _Measure(decks_with, games_with, games_without, None, None)
-    cut_with = _add(prep.keys, prep.cut, positions)
+    cut_with = cluster_sums(prep.keys, prep.cut, positions)
     return _Measure(
         decks_with,
         games_with,
         games_without,
-        _compare(prep.win_totals, win_with),
-        _compare(prep.cut_totals, cut_with),
+        compare_sums(prep.win_totals, win_with),
+        compare_sums(prep.cut_totals, cut_with),
     )
 
 
@@ -261,7 +261,7 @@ def _stat(
         name=name,
         decks_with=measure.decks_with,
         decks_without=size - measure.decks_with,
-        play_rate=measure.decks_with / size if size else 0.0,
+        play_rate=measure.decks_with / size if size else None,
         games_with=measure.games_with,
         games_without=measure.games_without,
         win_rate_with=_value(measure.win, "with_"),
@@ -278,8 +278,7 @@ def _stat(
 def _wanted(field: CommanderField, cards: Iterable[str] | None, known: Iterable[str]) -> list[str]:
     if cards is None:
         return sorted(known)
-    commander = field.commanders[0] if field.commanders else None
-    return sorted(normalise_cards(cards, commander))
+    return sorted(normalise_cards(cards, field.commanders))
 
 
 def card_stats(

@@ -271,12 +271,12 @@ def test_an_empty_field_gives_no_stats_and_requested_cards_have_none():
     empty = field_of([])
     assert card_stats(empty) == {}
     stats = card_stats(empty, ["A"])
-    assert stats["A"].decks_with == 0 and stats["A"].play_rate == 0.0 and stats["A"].rating == "Not enough data"
+    assert stats["A"].decks_with == 0 and stats["A"].play_rate is None and stats["A"].rating == "Not enough data"
 
 
 @pytest.fixture(scope="module")
 def sample_field():
-    return build_field(Snapshot(SAMPLE), KINNAN)
+    return build_field(Snapshot(SAMPLE), {KINNAN})
 
 
 def test_sample_runs_fast_with_plausible_numbers(sample_field):
@@ -409,14 +409,14 @@ def test_rate_deck_puts_every_not_enough_data_card_last_by_name_even_when_it_kee
 
 
 def test_win_items_count_draws_and_losses_as_games():
-    from cedh_brain.field.ratings import _win_item
+    from cedh_brain.field.ratings import win_item
 
     played = FieldEntry("t", "p", frozenset(), 1, 2, 3, None, None, 1)
-    assert _win_item(played) == (1, 6)
+    assert win_item(played) == (1, 6)
     unknown = FieldEntry("t", "p", frozenset(), 1, None, 3, None, None, 1)
-    assert _win_item(unknown) is None
+    assert win_item(unknown) is None
     empty = FieldEntry("t", "p", frozenset(), 0, 0, 0, None, None, 1)
-    assert _win_item(empty) is None
+    assert win_item(empty) is None
 
 
 def test_the_average_cause_reads_a_value_exactly_on_a_threshold_as_inside_it():
@@ -446,3 +446,8 @@ def test_an_absent_card_has_zero_decks_and_zero_games():
     field = field_of([entry(0, {"A"}, 2, 5, player="p0"), entry(1, {"A"}, 3, 5, player="p1")])
     missing = card_stats(field, ["Nowhere"])["Nowhere"]
     assert (missing.decks_with, missing.games_with, missing.games_without) == (0, 0, 10)
+
+
+def test_asking_for_cards_drops_every_commander_of_a_pair_field():
+    field = dataclasses.replace(field_of([entry(0, {"A"}, 2, 5, player="p0")]), commanders=(KINNAN, "Tymna the Weaver"))
+    assert set(card_stats(field, [KINNAN, "Tymna the Weaver", "A"])) == {"A"}

@@ -1,6 +1,7 @@
 """One labelled report of a deck's card ratings, insight groups and its commander's field associations.
 
-The field is the deck's commander over ``since_days`` before the newest saved tournament. Ratings and insights come
+The field is the deck's commander, the set of its commanders' names, over ``since_days`` before the newest saved
+tournament. Ratings and insights come
 from ``ratings`` and ``insights``; associations from ``associations`` (card pairs, combos, builds), each family with
 the counts of tests run, passed and confirmed. Every number is labelled exact (counts of saved records) or estimate
 (modelled, shrunk or tested). A failed combo request is reported and the rest of the report still prints; only the
@@ -8,42 +9,31 @@ plan 3 errors are caught, so an internal bug propagates.
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 
 from cedh_brain.cards.resolve import resolve_deck
 from cedh_brain.cards.store import CardStore
 from cedh_brain.combos import UnexpectedComboResponse
+from cedh_brain.commanders import commander_label, commander_names
+from cedh_brain.deckstats.composition import composition
 from cedh_brain.fetch import fetch as default_fetch
 from cedh_brain.field.associations import Build, builds, card_pairs, combo_associations, staple_cards
+from cedh_brain.field.composition import FieldComposition, Spread, field_composition
 from cedh_brain.field.field import CommanderField, build_field, normalise_cards
 from cedh_brain.field.insights import Insights, insights, percent
 from cedh_brain.field.pool import field_combos
+from cedh_brain.field.presentation import CARD_CREDIT, COMBO_CREDIT, TOP_DECK_CREDIT, WORDING, day_text, round_value, window_line
 from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, points, rate_deck, rules_text
 from cedh_brain.field.safeguards import FamilyResult
 from cedh_brain.importers.load import load_deck
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.legality import legality_warnings
-from cedh_brain.snapshot import Snapshot, front_face
+from cedh_brain.snapshot import Snapshot
 
-TOP_DECK_CREDIT = "Data provided by TopDeck.gg"
-COMBO_CREDIT = "Combos from Commander Spellbook"
-CARD_CREDIT = "Card data from Scryfall"
 WEAK_FIELD = 100
 NO_RATINGS = 30
-WORDING = "associated with, not caused by"
 PAIR_LIMIT = 10
-
-
-def _day(seconds: int | None) -> str | None:
-    return None if seconds is None else datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%d")
-
-
-def _round(value: float | None) -> float | None:
-    """Four significant figures; None stays a JSON null."""
-    return None if value is None else float(f"{value:.4g}")
 
 
 def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
@@ -55,7 +45,7 @@ def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
 class RatingReport:
     commander: str
     field: CommanderField
-    since_days: int
+    since_days: int | None
     deck_cards: tuple[str, ...]
     stats: dict[str, CardStat]
     groups: Insights
@@ -65,16 +55,29 @@ class RatingReport:
     warnings: tuple
     combos_unavailable: str | None
     credits: tuple[str, ...]
+    against_field: FieldComposition | None = None
 
     # ---- text
 
-    def _field_lines(self) -> list[str]:
+    def _players_text(self) -> str:
+        minimum = self.field.min_players
+        return "" if minimum is None else f", tournaments of {minimum}+ players"
+
+    def _header_lines(self) -> list[str]:
+        """The commander, the window with its tournament-size filter, and, with no decks, why there is no data."""
         lines = [f"commander: {self.commander}"]
         if self.field.snapshot_span is not None:
             start, end = self.field.snapshot_span
-            lines.append(f"window: {_day(start)} to {_day(end)} ({self.since_days} days, exact)")
+            days = "all time" if self.since_days is None else f"{self.since_days} days"
+            lines.append(window_line(start, end, f"{days}{self._players_text()}"))
         if not self.field:
-            lines.append(f"no field data for {self.commander} in the last {self.since_days} days (0 decks)")
+            period = "over all time" if self.since_days is None else f"in the last {self.since_days} days"
+            lines.append(f"no field data for {self.commander} {period}{self._players_text()} (0 decks)")
+        return lines
+
+    def _field_lines(self) -> list[str]:
+        lines = self._header_lines()
+        if not self.field:
             return lines
         known = sum(1 for entry in self.field.entries if entry.cut is not None)
         players = len({entry.player_id for entry in self.field.entries if entry.player_id})
@@ -155,7 +158,7 @@ class RatingReport:
         return lines
 
     def _combo_lines(self) -> list[str]:
-        deck = set(self.deck_cards) | {self.commander}
+        deck = set(self.deck_cards) | set(self.field.commanders)
         known = {detail.combo_id: detail for detail in self.combos.details}
         lines = []
         for finding in self.combos.findings:
@@ -197,9 +200,13 @@ class RatingReport:
             lines.append("  no build resembles this deck")
         return lines
 
+    def _composition_lines(self) -> list[str]:
+        return composition_lines(self.against_field, len(self.field))
+
     def sections(self) -> list[tuple[str, str, list[str]]]:
         return [
             ("Field", "exact", self._field_lines()),
+            ("Composition against the field", "counted", self._composition_lines()),
             ("Card ratings", "estimate", self._rating_lines()),
             ("Insights", "estimate", self._insight_lines()),
             ("Associations", "estimate", self._association_lines()),
@@ -236,6 +243,82 @@ def _cut_phrase(stat: CardStat) -> str:
     return f"top-cut {points(delta.shrunk)} points (likely {points(delta.low)} to {points(delta.high)})"
 
 
+def _value(value: float | None) -> str:
+    return "n/a" if value is None else f"{round(value, 2):g}"
+
+
+def _names_line(label: str, names: tuple[str, ...]) -> str:
+    if not names:
+        return f"{label}: none (counted)"
+    return f"{label}: {len(names)} (counted): {', '.join(names)}"
+
+
+def _no_position_reason(row: Spread, result: FieldComposition) -> str | None:
+    """Why a row has no position: None where it has one; the owner's unresolved cards blank every row."""
+    if row.position is not None:
+        return None
+    if result.own_missing:
+        return "own deck has unresolved cards"
+    if row.deck is None:
+        return "this deck has no value for this row"
+    return "fewer than two decks"
+
+
+def _row_line(row: Spread, result: FieldComposition) -> str:
+    reason = _no_position_reason(row, result)
+    position = f"position: {row.position} the middle half" if reason is None else f"position: n/a ({reason})"
+    return (
+        f"{row.label}: this deck {_value(row.deck)}, field mean {_value(row.mean)} over {row.decks} decks; "
+        f"middle half {_value(row.lower)} to {_value(row.upper)} (25th to 75th percentile); {position}"
+    )
+
+
+def composition_lines(result: FieldComposition | None, field_decks: int) -> list[str]:
+    """The section's lines: the rule and counts, the unresolved names, then each row or the reason none was compared."""
+    if result is None:
+        return [f"not enough data ({field_decks} decks)"]
+    head = [
+        result.rule,
+        "position words: above, inside or below describe where this deck sits against the field; they are not advice",
+        f"{result.compared} of {result.decks} decks compared (counted); {result.without_list} with no list (counted)",
+    ]
+    own = _names_line("own deck's unresolved cards", result.own_missing)
+    if result.reason is not None:
+        # the reason already names the unresolved field cards, so they are not listed a second time
+        return head + [own, f"no comparison: {result.reason}"]
+    head.append(_names_line("unresolved field cards", result.unresolved))
+    return head + [own] + [_row_line(row, result) for row in result.rows]
+
+
+def _spread_dict(row: Spread, result: FieldComposition) -> dict:
+    return {
+        "label": row.label,
+        "deck": round_value(row.deck),
+        "mean": round_value(row.mean),
+        "lower": round_value(row.lower),
+        "upper": round_value(row.upper),
+        "decks": row.decks,
+        "position": row.position,
+        "position_reason": _no_position_reason(row, result),
+    }
+
+
+def _composition_dict(result: FieldComposition | None) -> dict | None:
+    if result is None:
+        return None
+    return {
+        "decks": result.decks,
+        "compared": result.compared,
+        "without_list": result.without_list,
+        "unresolved": list(result.unresolved),
+        "own_missing": list(result.own_missing),
+        "reason": result.reason,
+        "rule": result.rule,
+        "basis": result.basis,
+        "rows": [_spread_dict(row, result) for row in result.rows],
+    }
+
+
 def _rate(value, interval, sample: int, noun: str) -> str:
     if value is None:
         return f"n/a ({sample} {noun})"
@@ -260,13 +343,13 @@ def _delta_dict(delta) -> dict | None:
     if delta is None:
         return None
     return {
-        "raw": _round(delta.raw),
-        "se": _round(delta.se),
-        "shrunk": _round(delta.shrunk),
-        "low": _round(delta.low),
-        "high": _round(delta.high),
-        "tau2": _round(delta.tau2),
-        "factor": _round(delta.factor),
+        "raw": round_value(delta.raw),
+        "se": round_value(delta.se),
+        "shrunk": round_value(delta.shrunk),
+        "low": round_value(delta.low),
+        "high": round_value(delta.high),
+        "tau2": round_value(delta.tau2),
+        "factor": round_value(delta.factor),
         "reason": delta.reason,
     }
 
@@ -274,10 +357,10 @@ def _delta_dict(delta) -> dict | None:
 def _finding_dict(finding) -> dict:
     return {
         "label": finding.label,
-        "estimate": _round(finding.estimate),
-        "interval": [_round(finding.interval[0]), _round(finding.interval[1])],
-        "p_discovery": _round(finding.p_discovery),
-        "p_confirmation": _round(finding.p_confirmation),
+        "estimate": round_value(finding.estimate),
+        "interval": [round_value(finding.interval[0]), round_value(finding.interval[1])],
+        "p_discovery": round_value(finding.p_discovery),
+        "p_confirmation": round_value(finding.p_confirmation),
         "passed_discovery": finding.passed_discovery,
         "confirmed": finding.confirmed,
         "n_discovery": finding.n_discovery,
@@ -299,7 +382,7 @@ def _pair_family_dict(report: RatingReport) -> dict | None:
         entry["log_odds"] = entry["estimate"]
         entry.update(
             {
-                "lift": _round(row.lift) if row else None,
+                "lift": round_value(row.lift) if row else None,
                 "both": row.both if row else None,
                 "only_first": row.only_a if row else None,
                 "only_second": row.only_b if row else None,
@@ -316,7 +399,7 @@ def _combo_family_dict(report: RatingReport) -> dict | None:
         return None
     base = _family_dict(report.combos)
     known = {detail.combo_id: detail for detail in report.combos.details}
-    deck = set(report.deck_cards) | {report.commander}
+    deck = set(report.deck_cards) | set(report.field.commanders)
     findings = []
     for finding in report.combos.findings:
         detail = known.get(finding.label.split(": ")[1])
@@ -324,7 +407,7 @@ def _combo_family_dict(report: RatingReport) -> dict | None:
         entry.update(
             {
                 "decks_running": detail.decks_running if detail else None,
-                "share_of_field": _round(detail.share) if detail else None,
+                "share_of_field": round_value(detail.share) if detail else None,
                 "deck_runs_it": bool(detail and set(detail.pieces) <= deck),
             }
         )
@@ -351,7 +434,7 @@ def _family_dict(result: FamilyResult | None) -> dict | None:
 def _insight_dict(item) -> dict:
     return {
         "name": item.name,
-        "play_rate": _round(item.play_rate),
+        "play_rate": round_value(item.play_rate),
         "decks_with": item.decks_with,
         "win_delta": _delta_dict(item.win_delta),
         "reason": item.reason,
@@ -363,12 +446,12 @@ def _build_dict(build: Build) -> dict:
         "label": build.label,
         "index": build.index,
         "decks": build.decks,
-        "share_of_field": _round(build.share_of_field),
+        "share_of_field": round_value(build.share_of_field),
         "defining_cards": list(build.defining_cards),
-        "win_rate": _round(build.win_rate.value),
-        "win_interval": [_round(value) for value in build.win_interval] if build.win_interval else None,
-        "conversion_rate": _round(build.conversion_rate.value),
-        "conversion_interval": [_round(value) for value in build.conversion_interval]
+        "win_rate": round_value(build.win_rate.value),
+        "win_interval": [round_value(value) for value in build.win_interval] if build.win_interval else None,
+        "conversion_rate": round_value(build.conversion_rate.value),
+        "conversion_interval": [round_value(value) for value in build.conversion_interval]
         if build.conversion_interval
         else None,
         "games": build.games,
@@ -390,8 +473,9 @@ def _to_dict(report: RatingReport) -> dict:
     return {
         "commander": report.commander,
         "since_days": report.since_days,
-        "window": {"start": _day(start), "end": _day(end)},
+        "window": {"start": day_text(start), "end": day_text(end)},
         "field": {
+            "min_players": field.min_players,
             "decks": len(field),
             "decks_with_known_cut": sum(1 for entry in field.entries if entry.cut is not None),
             "players": len({entry.player_id for entry in field.entries if entry.player_id}),
@@ -412,13 +496,13 @@ def _to_dict(report: RatingReport) -> dict:
                 "name": stat.name,
                 "decks_with": stat.decks_with,
                 "decks_without": stat.decks_without,
-                "play_rate": _round(stat.play_rate),
+                "play_rate": round_value(stat.play_rate),
                 "games_with": stat.games_with,
                 "games_without": stat.games_without,
-                "win_rate_with": _round(stat.win_rate_with),
-                "win_rate_without": _round(stat.win_rate_without),
-                "cut_with": _round(stat.cut_with),
-                "cut_without": _round(stat.cut_without),
+                "win_rate_with": round_value(stat.win_rate_with),
+                "win_rate_without": round_value(stat.win_rate_without),
+                "cut_with": round_value(stat.cut_with),
+                "cut_without": round_value(stat.cut_without),
                 "win_delta": _delta_dict(stat.win_delta),
                 "cut_delta": _delta_dict(stat.cut_delta),
                 "rating": stat.rating,
@@ -444,9 +528,10 @@ def _to_dict(report: RatingReport) -> dict:
             "combos_unavailable": report.combos_unavailable,
             "builds": [_build_dict(build) for build in report.builds],
             "closest_build": closest.label if closest else None,
-            "closest_similarity": _round(similarity),
+            "closest_similarity": round_value(similarity),
         },
         "credits": list(report.credits),
+        "composition": _composition_dict(report.against_field),
     }
 
 
@@ -460,16 +545,17 @@ def rating_report(
     store: CardStore,
     combo_cache: Path,
     fetch=default_fetch,
-    since_days: int = 180,
+    since_days: int | None = 180,
     refresh_combos: bool = False,
+    min_players: int | None = None,
 ) -> RatingReport:
     """Load a deck, build its commander's field, and rate its cards; a combo failure does not stop the report."""
     deck = load_deck(source, fetch)
     if not deck.commanders:
         raise _no_commander()
-    commander = front_face(deck.commanders[0].name)
-    field = build_field(snapshot, commander, since_days=since_days)
-    normalised = normalise_cards((entry.name for entry in deck.cards), commander)
+    commanders = commander_names(entry.name for entry in deck.commanders)
+    field = build_field(snapshot, commanders, since_days=since_days, min_players=min_players)
+    normalised = normalise_cards((entry.name for entry in deck.cards), commanders)
     stats = card_stats(field, normalised) if field else {}
     groups = insights(field, normalised)
     pairs: FamilyResult | None = None
@@ -487,14 +573,15 @@ def rating_report(
         else:
             used_combos = True
             combos = combo_associations(field, combos_report)
-    resolve_deck(deck, store)  # every deck name looked up in one call, as plan 3 does
+    resolved = resolve_deck(deck, store)  # every deck name looked up in one call, as plan 3 does
+    composed = field_composition(field, composition(resolved), store.get_many) if len(field) >= NO_RATINGS else None
     warnings = tuple(legality_warnings(deck, store))
     credits = [TOP_DECK_CREDIT]
     if used_combos:
         credits.append(COMBO_CREDIT)
     credits.append(CARD_CREDIT)
     return RatingReport(
-        commander=commander,
+        commander=commander_label(commanders),
         field=field,
         since_days=since_days,
         deck_cards=tuple(sorted(normalised)),
@@ -506,4 +593,5 @@ def rating_report(
         warnings=warnings,
         combos_unavailable=combos_unavailable,
         credits=tuple(credits),
+        against_field=composed,
     )

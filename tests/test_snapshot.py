@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from cedh_brain.snapshot import (
     Skipped,
     Snapshot,
@@ -298,3 +300,68 @@ def test_since_keeps_tournaments_from_that_time_onwards_and_leaves_the_original_
     assert [t.tid for t in window.tournaments()] == ["edge", "new"]
     assert window.span() == (200, 300)
     assert len(snapshot.tournaments()) == 4
+
+
+def test_min_players_keeps_tournaments_whose_standings_reach_that_size_and_leaves_the_original_alone(tmp_path):
+    def event(tid, size):
+        return Tournament(tid, tid, 100, 0, tuple(kinnan_entry() for _ in range(size)), frozenset())
+
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge([event("three", 3), event("four", 4), event("five", 5)])
+    assert {t.tid for t in snapshot.min_players(4).tournaments()} == {"four", "five"}
+    assert {t.tid for t in snapshot.min_players(1).tournaments()} == {"three", "four", "five"}
+    assert snapshot.min_players(6).tournaments() == []
+    assert len(snapshot.tournaments()) == 3
+
+
+@pytest.mark.parametrize("count", [0, -1, True, "5", None, 2.0])
+def test_a_card_whose_count_is_not_a_positive_integer_is_skipped_and_counted(count):
+    raw = synthetic_raw()
+    raw[0]["standings"][0]["deckObj"]["Mainboard"] = {"Forest": {"id": "f1", "count": 98}, "Sol Ring": {"id": "s", "count": count}}
+    skipped = Skipped()
+    (standing,) = normalise(raw, now=1_800_000_000, skipped=skipped)[0].standings
+    assert skipped.count == 1
+    assert [name for name, _, _ in standing.cards] == ["Forest"]
+
+
+def test_a_tournament_without_a_name_has_an_empty_name():
+    raw = synthetic_raw()
+    assert normalise(raw, now=1_800_000_000)[0].name == ""
+    raw[0]["tournamentName"] = "Cup"
+    assert normalise(raw, now=1_800_000_000)[0].name == "Cup"
+
+
+def test_an_undeclared_cut_is_unknown_even_when_a_top_round_lists_a_player():
+    raw = synthetic_raw(top_cut=None)
+    rounds = [{"TID": "t1", "rounds": [{"round": "Top 4", "tables": [{"players": [{"id": "p1"}]}]}]}]
+    assert normalise(raw, rounds, now=1_800_000_000)[0].cut_known is False
+
+
+def test_a_tournament_that_started_exactly_now_is_kept_and_a_later_one_is_not():
+    raw = synthetic_raw()
+    assert len(normalise(raw, now=1_700_000_000)) == 1
+    assert normalise(raw, now=1_699_999_999) == []
+
+
+def test_saving_creates_missing_folders_and_forgets_what_it_wrote(tmp_path):
+    path = tmp_path / "deep" / "er" / "s.jsonl.gz"
+    snapshot = Snapshot(path)
+    snapshot.merge([Tournament("t1", "Weekly", 1_700_000_000, 0, (kinnan_entry(),), frozenset())])
+    snapshot.save()
+    assert path.exists()
+    path.unlink()
+    snapshot.save()  # nothing is unsaved any more, so nothing is written
+    assert not path.exists()
+
+
+def test_tournaments_come_oldest_first_with_undated_ones_last_in_id_order(tmp_path):
+    snapshot = Snapshot(tmp_path / "s.jsonl.gz")
+    snapshot.merge(
+        [
+            Tournament("z-undated", "Z", None, 0, (), frozenset()),
+            Tournament("new", "New", 300, 0, (), frozenset()),
+            Tournament("a-undated", "A", None, 0, (), frozenset()),
+            Tournament("old", "Old", 100, 0, (), frozenset()),
+        ]
+    )
+    assert [t.tid for t in snapshot.tournaments()] == ["old", "new", "a-undated", "z-undated"]

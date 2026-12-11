@@ -7,11 +7,12 @@ from cedh_brain.snapshot import Snapshot
 from tests.helpers_field import KINNAN
 
 SAMPLE = Path(__file__).parent / "fixtures" / "field" / "kinnan-sample.jsonl.gz"
+PAIRS = Path(__file__).parent / "fixtures" / "field" / "pairs-sample.jsonl.gz"
 COMBOS = Path(__file__).parent / "fixtures" / "spellbook" / "find-my-combos-kinnan-pool.json"
 
 
 def sample_field():
-    return build_field(Snapshot(SAMPLE), KINNAN)
+    return build_field(Snapshot(SAMPLE), {KINNAN})
 
 
 def test_pool_cards_are_the_cards_in_at_least_ten_decks_sorted_without_basics():
@@ -63,3 +64,17 @@ def test_the_pool_deck_puts_the_commander_once(tmp_path):
     body = json.loads(calls[0])
     (commander,) = body["commanders"]
     assert commander["card"] == KINNAN and commander["quantity"] == 1
+
+
+def test_a_pair_field_sends_both_commanders_to_the_combo_request(tmp_path):
+    field = build_field(Snapshot(PAIRS), {"Thrasios, Triton Hero", "Tymna the Weaver"}, since_days=None)
+    calls = []
+
+    def fetch(url, headers, body=None):
+        calls.append(body)
+        return COMBOS.read_bytes()
+
+    field_combos(field, tmp_path, fetch)
+    body = json.loads(calls[0])
+    assert [item["card"] for item in body["commanders"]] == ["Thrasios, Triton Hero", "Tymna the Weaver"]
+    assert not {"Thrasios, Triton Hero", "Tymna the Weaver"} & {item["card"] for item in body["main"]}

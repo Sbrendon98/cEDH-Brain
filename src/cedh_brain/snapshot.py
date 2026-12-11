@@ -239,7 +239,7 @@ class Snapshot:
         if self._sorted is None:
             self._sorted = sorted(
                 self._by_tid.values(),
-                key=lambda t: (t.started_at is None, t.started_at if t.started_at is not None else 0, t.tid),
+                key=lambda t: (t.started_at is None, t.started_at, t.tid),
             )
         return self._sorted
 
@@ -273,6 +273,10 @@ class Snapshot:
         """The last days before the newest saved tournament, the same anchor the comparison with a saved page uses."""
         span = self.span()
         return self if span is None else self.since(span[1] - days * DAY_SECONDS)
+
+    def min_players(self, players: int) -> Snapshot:
+        """A copy holding tournaments with at least ``players`` standings, whether or not a standing has a deck."""
+        return Snapshot(self.path, (t for t in self._by_tid.values() if len(t.standings) >= players))
 
     def span(self) -> tuple[int, int] | None:
         starts = [t.started_at for t in self._by_tid.values() if t.started_at is not None]

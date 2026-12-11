@@ -9,13 +9,14 @@ Formulas, stated once:
 - conversion score = 100 * top cuts / expected top cuts, where each entry in a tournament with a
   cut adds top_cut_size / field_size to the expected count;
 - play rate = entries running the card / entries with a complete 100-card deck;
-- meta share = entries running the commander / entries with a submitted deck.
+- meta share = entries whose commander set is exactly the asked-for one / entries with a submitted deck.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Iterable
 
+from cedh_brain.commanders import commander_names
 from cedh_brain.snapshot import Snapshot, Standing, Tournament, is_complete
 
 RELIABLE_ENTRIES = 30
@@ -33,12 +34,16 @@ class EntryStats:
     cut_unknown: int = 0
 
 
-def commander_entries(snapshot: Snapshot, commander: str) -> list[tuple[Tournament, Standing]]:
+def commander_entries(
+    snapshot: Snapshot, commanders: Iterable[str]
+) -> list[tuple[Tournament, Standing]]:
+    """The standings whose commander set is exactly ``commanders`` (front-face names)."""
+    wanted = commander_names(commanders)
     return [
         (tournament, standing)
         for tournament in snapshot.tournaments()
         for standing in tournament.standings
-        if commander in standing.commanders
+        if commander_names(standing.commanders) == wanted
     ]
 
 
@@ -118,11 +123,12 @@ def selection_gap(snapshot: Snapshot) -> dict | None:
     }
 
 
-def meta_share(snapshot: Snapshot, commander: str) -> float:
+def meta_share(snapshot: Snapshot, commanders: Iterable[str]) -> float:
+    wanted = commander_names(commanders)
     entries = deck_entries(snapshot)
     if not entries:
         return 0.0
-    return sum(1 for standing in entries if commander in standing.commanders) / len(entries)
+    return sum(1 for standing in entries if commander_names(standing.commanders) == wanted) / len(entries)
 
 
 def is_reliable(entries: int) -> bool:

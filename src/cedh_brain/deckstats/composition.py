@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass, field
 
 from cedh_brain.cards.resolve import ResolvedDeck
+from cedh_brain.cards.store import CardData
 
 _SYMBOL = re.compile(r"\{([^}]*)\}")
 _TYPE_WORDS = frozenset(
@@ -22,6 +23,8 @@ _TYPE_WORDS = frozenset(
 )
 _ZERO_SYMBOLS = frozenset({"X", "Y", "Z"})
 OVERFLOW_FROM = 7
+_LAND = "Land"
+CARD_TYPES: tuple[str, ...] = tuple(sorted(_TYPE_WORDS))
 
 
 def _symbol_value(symbol: str) -> int:
@@ -69,32 +72,52 @@ def _commander_values(deck: ResolvedDeck) -> dict[str, int]:
     }
 
 
-def composition(deck: ResolvedDeck) -> Composition:
-    types: dict[str, int] = {}
-    curve: dict[int, int] = {}
-    lands = nonlands = 0
-    total_value = 0
-    for resolved in deck.cards:
-        data = resolved.data
-        if data is None:
-            continue
-        quantity = resolved.entry.quantity
-        for card_type in card_types(data.front_type_line):
-            types[card_type] = types.get(card_type, 0) + quantity
+@dataclass
+class Tally:
+    """Counts of the cards added so far: by type, by mana-value bucket, lands and nonlands."""
+
+    types: dict[str, int] = field(default_factory=dict)
+    curve: dict[int, int] = field(default_factory=dict)
+    lands: int = 0
+    nonlands: int = 0
+    total_value: int = 0
+
+    def add_card(self, data: CardData, quantity: int) -> None:
+        """The one place a card's type, land and mana-value contribution is counted (deck and field alike)."""
+        self._add_types(card_types(data.front_type_line), quantity)
         if data.is_land:
-            lands += quantity
-            continue
-        nonlands += quantity
+            self.lands += quantity
+            return
         value = mana_value(data.front_mana_cost)
+        self.nonlands += quantity
         key = min(value, OVERFLOW_FROM)
-        curve[key] = curve.get(key, 0) + quantity
-        total_value += value * quantity
-    return Composition(
-        types=types,
-        curve=curve,
-        average_mana_value=total_value / nonlands if nonlands else None,
-        lands=lands,
-        nonlands=nonlands,
-        commander_values=_commander_values(deck),
-        missing=deck.missing,
-    )
+        self.curve[key] = self.curve.get(key, 0) + quantity
+        self.total_value += value * quantity
+
+    def add_basic_lands(self, quantity: int) -> None:
+        """Basic lands are lands by type and carry no mana value, so they never enter the curve."""
+        self._add_types((_LAND,), quantity)
+        self.lands += quantity
+
+    def _add_types(self, names: tuple[str, ...], quantity: int) -> None:
+        for name in names:
+            self.types[name] = self.types.get(name, 0) + quantity
+
+    def to_composition(self, commander_values: dict[str, int], missing: tuple[str, ...]) -> Composition:
+        return Composition(
+            types=self.types,
+            curve=self.curve,
+            average_mana_value=self.total_value / self.nonlands if self.nonlands else None,
+            lands=self.lands,
+            nonlands=self.nonlands,
+            commander_values=commander_values,
+            missing=missing,
+        )
+
+
+def composition(deck: ResolvedDeck) -> Composition:
+    tally = Tally()
+    for resolved in deck.cards:
+        if resolved.data is not None:
+            tally.add_card(resolved.data, resolved.entry.quantity)
+    return tally.to_composition(_commander_values(deck), deck.missing)

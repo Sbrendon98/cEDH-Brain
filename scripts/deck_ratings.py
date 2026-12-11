@@ -25,7 +25,12 @@ def make_store() -> CardStore:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", help="a deck link, a path to a text file, or - for text on standard input")
-    parser.add_argument("--since-days", type=positive_int, default=180, help="field window before the newest saved tournament")
+    window = parser.add_mutually_exclusive_group()
+    window.add_argument(
+        "--since-days", type=positive_int, default=180, help="field window before the newest saved tournament"
+    )
+    window.add_argument("--all-time", action="store_true", help="no window: every saved tournament")
+    parser.add_argument("--min-players", type=positive_int, help="only tournaments of at least N players")
     parser.add_argument("--refresh-combos", action="store_true", help="ask Commander Spellbook again")
     args = parser.parse_args(argv)
     try:
@@ -39,7 +44,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         report = rating_report(
-            source, Snapshot(path), make_store(), data_dir() / "combos", FETCH, args.since_days, args.refresh_combos
+            source,
+            Snapshot(path),
+            make_store(),
+            data_dir() / "combos",
+            FETCH,
+            since_days=None if args.all_time else args.since_days,
+            refresh_combos=args.refresh_combos,
+            min_players=args.min_players,
         )
     except ImportFailed as error:
         print(f"cannot load the deck: {error}", file=sys.stderr)

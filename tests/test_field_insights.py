@@ -2,7 +2,7 @@ import pytest
 
 from cedh_brain.field.insights import Insight, InsightRules, Insights, insights, insights_from_stats
 from cedh_brain.field.shrinkage import Shrunk
-from cedh_brain.field.ratings import CardStat, RatingRules, rate_deck
+from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, rate_deck
 from tests.helpers_field import KINNAN, field_of, insight_entries, three_twin_cards
 
 SIZE = 1000  # field size of the hand-made statistics below
@@ -28,8 +28,8 @@ def stat(name, play_rate=0.10, shrunk=None, *, low=None, high=None, decks_with=N
     )  # fmt: skip
 
 
-def run(stats, deck, rules=InsightRules(), *, commander=KINNAN):
-    return insights_from_stats({s.name: s for s in stats}, frozenset(deck), commander, rules, RatingRules())
+def run(stats, deck, rules=InsightRules(), *, commanders=frozenset({KINNAN})):
+    return insights_from_stats({s.name: s for s in stats}, frozenset(deck), commanders, rules, RatingRules())
 
 
 def names(group):
@@ -151,6 +151,12 @@ def test_missing_cards_include_lands_but_never_the_commander_or_the_deck():
     assert names(result.popular_missing) == ["Verdant Catacombs"]
 
 
+def test_missing_cards_never_include_either_commander_of_a_pair():
+    stats = [stat("Verdant Catacombs", 0.73), stat(KINNAN, 0.99), stat("Tymna the Weaver", 0.98)]
+    result = run(stats, set(), commanders=frozenset({KINNAN, "Tymna the Weaver"}))
+    assert names(result.popular_missing) == ["Verdant Catacombs"]
+
+
 def test_a_missing_card_with_an_unknown_difference_is_shown_with_none():
     (item,) = run([stat("Nameless", 0.7)], set()).popular_missing
     assert item.win_delta is None and item.play_rate == 0.7 and item.decks_with == 700
@@ -160,6 +166,12 @@ def test_a_missing_card_with_an_unknown_difference_is_shown_with_none():
 def test_a_missing_card_shows_its_difference_when_known():
     (item,) = run([stat("Known", 0.7, 0.02)], set()).popular_missing
     assert item.win_delta is not None and "+2.00 points" in item.reason
+
+
+def test_a_stat_with_no_play_rate_is_never_a_missing_card_and_does_not_break_the_group():
+    unknown = card_stats(field_of([]), ["Ghost"])["Ghost"]
+    assert unknown.play_rate is None
+    assert names(run([unknown, stat("Known", 0.7, 0.02)], set()).popular_missing) == ["Known"]
 
 
 # ---- reasons and rule texts
@@ -304,6 +316,6 @@ def test_the_gem_threshold_comes_from_the_rules_not_a_literal():
 def test_the_gem_minimum_decks_predicate_fires_on_a_hand_made_stat():
     # the old insights() path could not reach this: card_stats drops a 12-deck card before it is grouped
     twelve = stat("Twelve", 0.10, 0.05, low=0.02, decks_with=12)
-    assert names(insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), KINNAN, InsightRules(), RatingRules()).hidden_gems) == []
-    lenient = insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), KINNAN, InsightRules(), RatingRules(min_decks_with=10))
+    assert names(insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), {KINNAN}, InsightRules(), RatingRules()).hidden_gems) == []
+    lenient = insights_from_stats({"Twelve": twelve}, frozenset({"Twelve"}), {KINNAN}, InsightRules(), RatingRules(min_decks_with=10))
     assert names(lenient.hidden_gems) == ["Twelve"]

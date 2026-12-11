@@ -55,7 +55,7 @@ def test_an_empty_deck_exits_one(tmp_path, capsys):
     assert "no cards found" in capsys.readouterr().err
 
 
-def test_a_normal_run_prints_the_four_sections_and_credits(tmp_path, capsys):
+def test_a_normal_run_prints_the_five_sections_and_credits(tmp_path, capsys):
     store_snapshot(tmp_path)
     path = deck_file(tmp_path, TEXT)
     assert script.main([str(path)]) == 0
@@ -63,6 +63,7 @@ def test_a_normal_run_prints_the_four_sections_and_credits(tmp_path, capsys):
     headers = [line for line in out.splitlines() if line.startswith("== ")]
     assert headers == [
         "== Field [exact] ==",
+        "== Composition against the field [counted] ==",
         "== Card ratings [estimate] ==",
         "== Insights [estimate] ==",
         "== Associations [estimate] ==",
@@ -106,3 +107,38 @@ def test_a_negative_window_is_rejected_by_the_parser(tmp_path):
     path = deck_file(tmp_path, TEXT)
     with pytest.raises(SystemExit):
         script.main([str(path), "--since-days", "-5"])
+
+
+def test_min_players_and_all_time_reach_the_report(monkeypatch, tmp_path):
+    store_snapshot(tmp_path)
+    path = deck_file(tmp_path, TEXT)
+    captured = {}
+
+    class Report:
+        credits = ()
+
+        def sections(self):
+            return []
+
+    def fake(*args, **kwargs):
+        captured.update(kwargs)
+        return Report()
+
+    monkeypatch.setattr(script, "rating_report", fake)
+    assert script.main([str(path), "--min-players", "50", "--all-time"]) == 0
+    assert captured["min_players"] == 50
+    assert captured["since_days"] is None
+
+
+def test_a_nonpositive_min_players_is_rejected_by_the_parser(tmp_path, capsys):
+    path = deck_file(tmp_path, TEXT)
+    with pytest.raises(SystemExit):
+        script.main([str(path), "--min-players", "0"])
+    assert "--min-players" in capsys.readouterr().err
+
+
+def test_a_window_and_all_time_together_are_refused(tmp_path, capsys):
+    path = deck_file(tmp_path, TEXT)
+    with pytest.raises(SystemExit):
+        script.main([str(path), "--since-days", "30", "--all-time"])
+    assert "not allowed with argument" in capsys.readouterr().err

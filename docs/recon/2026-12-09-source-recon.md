@@ -326,3 +326,18 @@ Conclusion: the strongest signals agree (Sanctum Weaver as the top Hidden Gem, M
 
 - crapper: after splitting `combo_associations` (was 15) worst complexity is 9 (`_face_fields`, `_sources`, `tag_summary`). dryer clean.
 - A defect only a live run could find: `scripts/deck_ratings.py` imported shared helpers from `scripts.deck_report`, which works under pytest (which adds the project root to the path) but failed with `ModuleNotFoundError: No module named 'scripts'` when run as `uv run python scripts/deck_ratings.py`. The shared source-reading helpers moved to `src/cedh_brain/cli.py` (with byte-identical messages, pinned in `tests/test_cli.py`); both scripts now import them from the library.
+
+## Plan 5 live checks (2026-12-11)
+
+Real snapshot (13,801 tournaments), `scripts/package_analysis.py`. cedh.io figures come from pages the owner saved by hand; they are sanity targets, not oracles.
+
+| Check | Ours | cedh.io (saved page) | Reading |
+|---|---|---|---|
+| Thrasios / Tymna, all time, field | 2,616 decks | 2,223 decks in the 10-card package at 59.5% inclusion, which implies about 3,700 decks | Different counts: their "all time" starts 1 June 2025, our snapshot holds one year; their field is not the same set of decks. Not reproduced; unexplained. |
+| Ten-card package (Demonic Tutor, Mystic Remora, Orcish Bowmasters, Scrubland, Flusterstorm, Tundra, Force of Will, Chord of Calling, Veil of Summer, Esper Sentinel) | 1,563 of 2,616 = 59.7% inclusion, win rate 20.0% (rest 21.1%, field average 20.4%), conversion 115.2 | 59.5% inclusion, win rate 20.3% (-0.14 vs average 20.4%), conversion 113 | Inclusion, win rate and conversion agree within noise. Their decks (2,223) differ from ours (1,563): they count entries in a wider window; shares agree. |
+| Kinnan, 180 days, Devoted Druid + Machine God's Effigy | 538 of 3,458 = 15.5%, win rate 21.3% (rest 22.0%), conversion 112.3 | 1,392 decks, 17.8%, win rate 21.6%, conversion 112 | Win rate and conversion agree; deck count and inclusion differ (their 1,392 at 17.8% implies a field of about 7,800 decks, ours is 3,458; plan 4 found 3,406 vs 3,460 on the commander's own page). Likely their pages mix windows. Recorded, not tuned. |
+| Memory and time | peak RSS 285 MB, 31 s wall including a 16 s snapshot load, for a package with the elsewhere pass over all 94,781 decks | — | The one-set-at-a-time pass is fine at this size. |
+
+Interval rule found by this run: with 1 or 2 players on a side the clustered interval was degenerate (Najeela: 2 players, -18.0 points, interval -20.3 to -15.8). A difference and an interval now print only when each side has at least 5 players with a known result.
+
+Gates on the branch: crapper worst CC 9, dryer none, every mutant killed on each new or changed file.

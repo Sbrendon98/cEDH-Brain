@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 from pathlib import Path
+from typing import Iterable
 
+from cedh_brain.commanders import commander_identity, commander_label
 from cedh_brain.config import snapshot_path
+from cedh_brain.field.presentation import day_text
 from cedh_brain.fieldstats import (
     commander_entries,
     conversion_rate,
@@ -32,10 +34,6 @@ def _points(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}%"
 
 
-def _day(seconds: int) -> str:
-    return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%d")
-
-
 def _print_gap(gap: dict | None) -> None:
     if gap is None:
         print("selection gap: none (no covered entries in a tournament with a known cut, exact)")
@@ -60,20 +58,21 @@ def _print_header(snapshot: Snapshot) -> None:
         print("snapshot: no tournaments")
         return
     print(
-        f"snapshot: {tournaments} tournaments, from {_day(window[0])} to {_day(window[1])} "
+        f"snapshot: {tournaments} tournaments, from {day_text(window[0])} to {day_text(window[1])} "
         f"({tournaments} tournaments, exact)"
     )
 
 
-def _print_commander(snapshot: Snapshot, commander: str) -> None:
-    stats = entry_stats(commander_entries(snapshot, commander))
+def _print_commander(snapshot: Snapshot, commanders: frozenset[str]) -> None:
+    print(f"commander: {commander_label(commanders)}")
+    stats = entry_stats(commander_entries(snapshot, commanders))
     if stats is None:
-        print(f"{commander}: no entries in this snapshot (0 entries, exact)")
+        print("no entries in this snapshot (0 entries, exact)")
         return
     note = "" if is_reliable(stats.entries) else " (not enough data to be reliable)"
     print(f"entries: {stats.entries} ({stats.entries} entries, exact){note}")
     print(
-        f"meta share: {_share(meta_share(snapshot, commander))} "
+        f"meta share: {_share(meta_share(snapshot, commanders))} "
         f"({stats.entries} of {len(deck_entries(snapshot))} entries with a deck, estimate)"
     )
     selectors = f"{stats.known_cut_entries} entries in tournaments with a known top cut"
@@ -83,7 +82,13 @@ def _print_commander(snapshot: Snapshot, commander: str) -> None:
     print(f"conversion score: {'n/a' if score is None else round(score, 1)} ({selectors}, estimate)")
 
 
-def _print_reference(full: Snapshot, commander: str, reference_entries: int, reference_days: int) -> None:
+def _sized(snapshot: Snapshot, min_players: int | None) -> Snapshot:
+    return snapshot if min_players is None else snapshot.min_players(min_players)
+
+
+def _print_reference(
+    full: Snapshot, commanders: frozenset[str], reference_entries: int, reference_days: int, min_players: int | None
+) -> None:
     span = full.span()
     covered_days = 0 if span is None else (span[1] - span[0]) // DAY_SECONDS
     if covered_days < reference_days:
@@ -92,7 +97,7 @@ def _print_reference(full: Snapshot, commander: str, reference_entries: int, ref
             f"the reference {reference_days} days (exact)"
         )
         return
-    ours = entry_stats(commander_entries(full.last_days(reference_days), commander))
+    ours = entry_stats(commander_entries(_sized(full.last_days(reference_days), min_players), commanders))
     count = ours.entries if ours else 0
     print(
         f"last {reference_days} days: {count} entries ({count} entries, exact); "
@@ -103,16 +108,21 @@ def _print_reference(full: Snapshot, commander: str, reference_entries: int, ref
 
 def report(
     path: Path,
-    commander: str,
+    commander: str | Iterable[str],
     *,
     reference_entries: int | None = None,
     reference_days: int | None = None,
     since_days: int | None = None,
+    min_players: int | None = None,
 ) -> None:
+    commanders = commander_identity(commander)
     full = Snapshot(path)
     snapshot = full if since_days is None else full.last_days(since_days)
     if since_days is not None:
         print(f"window: last {since_days} days before the newest saved tournament (exact)")
+    if min_players is not None:
+        print(f"filter: tournaments of {min_players}+ players (exact)")
+        snapshot = _sized(snapshot, min_players)
     _print_header(snapshot)
     deck_coverage = coverage(snapshot)
     print(
@@ -120,19 +130,22 @@ def report(
         f"({deck_coverage['with a deck']} of {deck_coverage['entries']} entries, exact)"
     )
     _print_gap(gap_with_samples(snapshot))
-    _print_commander(snapshot, commander)
+    _print_commander(snapshot, commanders)
     if reference_entries is not None and reference_days is not None:
-        _print_reference(full, commander, reference_entries, reference_days)
+        _print_reference(full, commanders, reference_entries, reference_days, min_players)
     print(ATTRIBUTION)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--commander", required=True)
+    parser.add_argument(
+        "--commander", required=True, help='a commander, or a partner pair as "Thrasios, Triton Hero / Tymna the Weaver"'
+    )
     parser.add_argument("--snapshot", default=None)
     parser.add_argument("--reference-entries", type=int)
     parser.add_argument("--reference-days", type=int)
     parser.add_argument("--since-days", type=positive_int, help="only count tournaments from the last N days")
+    parser.add_argument("--min-players", type=positive_int, help="only count tournaments of at least N players")
     args = parser.parse_args()
     path = Path(args.snapshot) if args.snapshot else snapshot_path()
     report(
@@ -141,6 +154,7 @@ def main() -> None:
         reference_entries=args.reference_entries,
         reference_days=args.reference_days,
         since_days=args.since_days,
+        min_players=args.min_players,
     )
 
 

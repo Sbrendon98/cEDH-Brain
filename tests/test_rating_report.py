@@ -22,9 +22,13 @@ from tests.test_deck_report import TEXT, small_store
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SAMPLE = FIXTURES / "field" / "kinnan-sample.jsonl.gz"
+PAIRS = FIXTURES / "field" / "pairs-sample.jsonl.gz"
 COMBOS = FIXTURES / "spellbook" / "find-my-combos-kinnan-pool.json"
 NOW = 1_800_000_000
 RATED_TEXT = "// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n1 Mana Vault\n1 Sol Ring\n2 Forest\n1 Island\n"
+PAIR_TEXT = (
+    "// Commander\n1 Thrasios, Triton Hero\n1 Tymna the Weaver\n// Main\n1 Sol Ring\n1 Mana Vault\n2 Forest\n"
+)
 
 
 def combo_fetch(url, headers, body=None):
@@ -36,9 +40,11 @@ def failing_fetch(url, headers, body=None):
     raise urllib.error.URLError("no combos today")
 
 
-def report_of(source=RATED_TEXT, snapshot=None, fetch=combo_fetch, tmp_path=None):
+def report_of(source=RATED_TEXT, snapshot=None, fetch=combo_fetch, tmp_path=None, *, since_days=180, min_players=None):
     snapshot = snapshot or Snapshot(SAMPLE)
-    return rating_report(source, snapshot, small_store(), tmp_path / "combos", fetch)
+    return rating_report(
+        source, snapshot, small_store(), tmp_path / "combos", fetch, since_days=since_days, min_players=min_players
+    )
 
 
 @pytest.fixture
@@ -46,17 +52,59 @@ def tmp_paths(tmp_path):
     return tmp_path
 
 
-def test_the_four_sections_come_in_order_with_their_bases(tmp_paths):
+def test_the_five_sections_come_in_order_with_their_bases(tmp_paths):
     report = report_of(tmp_path=tmp_paths)
     sections = report.sections()
-    assert [title for title, _, _ in sections] == ["Field", "Card ratings", "Insights", "Associations"]
-    assert [basis for _, basis, _ in sections] == ["exact", "estimate", "estimate", "estimate"]
+    assert [title for title, _, _ in sections] == [
+        "Field",
+        "Composition against the field",
+        "Card ratings",
+        "Insights",
+        "Associations",
+    ]
+    assert [basis for _, basis, _ in sections] == ["exact", "counted", "estimate", "estimate", "estimate"]
     field_lines = sections[0][2]
     assert any(line.startswith("commander: Kinnan, Bonder Prodigy") for line in field_lines)
     assert any(line.startswith("decks: 289 (exact)") for line in field_lines)
     assert any("window:" in line and "days" in line for line in field_lines)
-    ratings = "\n".join(sections[1][2])
+    ratings = "\n".join(sections[2][2])
     assert "top-cut " in ratings
+
+
+def test_a_pair_deck_report_names_both_commanders_and_uses_only_the_pair_field(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths)
+    assert report.commander == "Thrasios, Triton Hero / Tymna the Weaver"
+    assert report.field.commanders == ("Thrasios, Triton Hero", "Tymna the Weaver")
+    assert len(report.field) == 22
+    lines = report.sections()[0][2]
+    assert any(line.startswith("commander: Thrasios, Triton Hero / Tymna the Weaver") for line in lines)
+    assert any(line.startswith("decks: 22 (exact)") for line in lines)
+
+
+def test_a_tournament_size_filter_is_printed_beside_the_window(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths, min_players=50)
+    lines = report.sections()[0][2]
+    window = next(line for line in lines if line.startswith("window:"))
+    assert "50+ players" in window and "days" in window
+    assert len(report.field) == 16 and report.field.min_players == 50
+    assert report.to_dict()["field"]["min_players"] == 50
+
+
+def test_a_filter_that_removes_every_deck_says_zero_decks_and_shows_no_estimate(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths, min_players=101)
+    sections = {title: lines for title, _, lines in report.sections()}
+    assert any("0 decks" in line for line in sections["Field"])
+    assert any("101+ players" in line for line in sections["Field"])
+    for title in ("Card ratings", "Insights", "Associations"):
+        assert sections[title] == ["not enough data (0 decks)"]
+    assert report.to_dict()["field"]["decks"] == 0
+
+
+def test_all_time_prints_no_window_length(tmp_paths):
+    report = report_of(source=PAIR_TEXT, snapshot=Snapshot(PAIRS), tmp_path=tmp_paths, since_days=None)
+    assert report.since_days is None
+    assert report.field.window_days is None
+    assert any(line.startswith("window:") and "all time" in line for line in report.sections()[0][2])
 
 
 def test_the_rule_texts_and_credits_are_shown(tmp_paths):
@@ -72,8 +120,8 @@ def test_the_rule_texts_and_credits_are_shown(tmp_paths):
 def test_a_failed_combo_request_is_reported_and_the_rest_prints(tmp_paths):
     report = report_of(fetch=failing_fetch, tmp_path=tmp_paths)
     sections = report.sections()
-    assert len(sections) == 4
-    associations = "\n".join(sections[3][2])
+    assert len(sections) == 5
+    associations = "\n".join(sections[4][2])
     assert "Combos unavailable: " in associations and "card pairs:" in associations
     assert report.combos is None and report.combos_unavailable
     assert report.credits == (TOP_DECK_CREDIT, CARD_CREDIT)
@@ -131,7 +179,7 @@ def test_the_closest_build_is_measured_against_the_leader_not_the_defining_cards
 
 def test_pair_lines_quote_the_real_lift_with_cell_counts(tmp_paths):
     report = report_of(tmp_path=tmp_paths)
-    text = "\n".join(report.sections()[3][2])
+    text = "\n".join(report.sections()[4][2])
     rows = [row for row in report.pairs.details if row.half == "confirmation"] or report.pairs.details
     assert rows
     row = next(row for row in rows if f"{row.a} + {row.b}" in text)
