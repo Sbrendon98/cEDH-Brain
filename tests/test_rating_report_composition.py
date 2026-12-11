@@ -64,7 +64,9 @@ def test_a_field_with_no_comparable_deck_says_why_and_names_the_unresolved_cards
     lines = section(report, "Composition against the field")
     decks = report.against_field.decks
     assert any(line.startswith(f"no comparison: no deck of the {decks} in the field could be compared") for line in lines)
-    assert any(line.startswith("unresolved field cards: ") and "(counted): " in line for line in lines)
+    reason = next(line for line in lines if line.startswith("no comparison: "))
+    assert "unresolved cards: " in reason
+    assert not any(line.startswith("unresolved field cards") for line in lines)
     assert not any("; position: " in line for line in lines)
 
 

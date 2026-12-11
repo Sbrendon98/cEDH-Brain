@@ -277,15 +277,16 @@ def composition_lines(result: FieldComposition | None, field_decks: int) -> list
     """The section's lines: the rule and counts, the unresolved names, then each row or the reason none was compared."""
     if result is None:
         return [f"not enough data ({field_decks} decks)"]
-    lines = [
+    head = [
         result.rule,
         f"{result.compared} of {result.decks} decks compared (counted); {result.without_list} with no list (counted)",
-        _names_line("unresolved field cards", result.unresolved),
-        _names_line("own deck's unresolved cards", result.own_missing),
     ]
+    own = _names_line("own deck's unresolved cards", result.own_missing)
     if result.reason is not None:
-        return lines + [f"no comparison: {result.reason}"]
-    return lines + [_row_line(row, result) for row in result.rows]
+        # the reason already names the unresolved field cards, so they are not listed a second time
+        return head + [own, f"no comparison: {result.reason}"]
+    head.append(_names_line("unresolved field cards", result.unresolved))
+    return head + [own] + [_row_line(row, result) for row in result.rows]
 
 
 def _spread_dict(row: Spread, result: FieldComposition) -> dict:
