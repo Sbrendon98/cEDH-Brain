@@ -59,6 +59,12 @@ Notes:
 | Saved primer for a deck | `scripts/primer.py DECK [window flags] [--refresh-combos] [--narrative PATH]` | Calculated sections regenerate on each run; narrative sections are shown marked STALE when the deck changed. See `agents.md`. |
 | Write a narrative section of a primer | `scripts/primer.py DECK --narrative PATH --set-section TITLE --text-file PATH\|-` | The builder agent's only write. Stamps the section with the deck's fingerprint. |
 
+## Maintenance (not a deck question)
+
+| Question | Command | Notes |
+|---|---|---|
+| Watch a mutation gate run | `scripts/mutate_progress.py --mutator <mutator> [mutator flags] <file>...` | A developer tool for the quality gates; nothing a deck answer uses. Exits 0 when every mutant is killed. |
+
 ## Coverage check
 
 Every script in `scripts/` appears in one of the tables above. A test checks that, and that each flag named here exists
