@@ -36,7 +36,7 @@ class Spread:
     upper: float | None  # the 75th percentile of the decks
     decks: int
     deck: float | None  # this deck's own value; None where the deck has no such value
-    position: str | None  # "above", "inside" or "below" the middle half; None without a deck value or fewer than two decks
+    position: str | None  # "above", "inside" or "below" the middle half; None without a deck value or under two decks
 
 
 @dataclass(frozen=True)
