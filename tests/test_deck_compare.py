@@ -3,6 +3,7 @@ import urllib.error
 from pathlib import Path
 
 from cedh_brain.cards.resolve import resolve_deck
+import cedh_brain.field.deck_compare as deck_compare_module
 from cedh_brain.field.deck_compare import compare_decks
 from cedh_brain.field.field import build_field
 from cedh_brain.field.ratings import rate_deck
@@ -192,7 +193,11 @@ def test_a_combo_failure_does_not_stop_the_comparison(tmp_path):
 def test_same_commander_ratings_rate_only_the_unshared_cards_best_first(tmp_path):
     snapshot = Snapshot(KINNAN_SAMPLE)
     shared = "1 Mana Vault\n1 Sol Ring\n"
-    first = KINNAN_TEXT + shared + "1 Basalt Monolith\n1 Talisman of Curiosity\n1 Chord of Calling\n1 Mox Opal\n2 Forest\n1 Chrome Mox\n"
+    first = (
+        KINNAN_TEXT
+        + shared
+        + "1 Basalt Monolith\n1 Talisman of Curiosity\n1 Chord of Calling\n1 Mox Opal\n2 Forest\n1 Chrome Mox\n"
+    )
     second = KINNAN_TEXT + shared + "1 Lotus Petal\n1 Island\n"
     comparison = compare(first, second, tmp_path, snapshot=snapshot, since_days=None)
     assert comparison.same_commanders is True
@@ -205,7 +210,9 @@ def test_same_commander_ratings_rate_only_the_unshared_cards_best_first(tmp_path
     assert measured == sorted(measured, reverse=True)
     assert {stat.name for stat in comparison.second_ratings} == {"Lotus Petal"}
     assert "Mana Vault" not in {stat.name for stat in comparison.first_ratings}
-    assert all(stat.decks_with + stat.decks_without == len(field) for stat in comparison.first_ratings if stat.win_delta)
+    assert all(
+        stat.decks_with + stat.decks_without == len(field) for stat in comparison.first_ratings if stat.win_delta
+    )
 
 
 def test_different_commanders_rate_each_deck_in_its_own_field(tmp_path):
@@ -288,9 +295,13 @@ def test_an_average_with_no_nonland_cards_is_n_a_not_a_difference(tmp_path):
 
 
 def test_a_field_is_rated_at_thirty_decks_and_not_below(tmp_path):
-    short = "\n".join(compare(FIRST, SECOND, tmp_path / "a", snapshot=kinnan_decks(tmp_path, 29), since_days=None).lines())
+    short = "\n".join(
+        compare(FIRST, SECOND, tmp_path / "a", snapshot=kinnan_decks(tmp_path, 29), since_days=None).lines()
+    )
     assert "no ratings: field too small (29 decks, needs 30)" in short
-    enough = "\n".join(compare(FIRST, SECOND, tmp_path / "b", snapshot=kinnan_decks(tmp_path, 30), since_days=None).lines())
+    enough = "\n".join(
+        compare(FIRST, SECOND, tmp_path / "b", snapshot=kinnan_decks(tmp_path, 30), since_days=None).lines()
+    )
     assert "no ratings" not in enough
     assert "first (Kinnan, Bonder Prodigy), 30 decks in its field (exact), unshared cards:" in enough
 
@@ -314,3 +325,44 @@ def test_a_source_that_gave_data_is_credited_even_when_the_other_deck_has_none(t
     comparison = compare("// Main\n1 Sol Ring\n", FIRST, tmp_path, snapshot=Snapshot(KINNAN_SAMPLE), since_days=None)
     assert COMBO_CREDIT in comparison.credits
     assert TOP_DECK_CREDIT in comparison.credits
+
+
+def test_the_same_partner_pair_in_either_order_is_one_commander_set(tmp_path):
+    kraum_first = "// Commander\n1 Kraum, Ludevic's Opus\n1 Tymna the Weaver\n// Main\n1 Sol Ring\n1 Mana Vault\n"
+    tymna_first = "// Commander\n1 Tymna the Weaver\n1 Kraum, Ludevic's Opus\n// Main\n2 Sol Ring\n1 Forest\n"
+    comparison = compare(kraum_first, tymna_first, tmp_path, snapshot=Snapshot(PAIRS_SAMPLE), since_days=None)
+    text = "\n".join(comparison.lines())
+    assert comparison.same_commanders is True
+    assert "not comparable with each other" not in text
+    assert "the commanders are the same in both decks" in text
+    assert "first (Kraum, Ludevic's Opus / Tymna the Weaver), 68 decks in its field (exact), unshared cards:" in text
+
+
+def test_the_same_commander_set_builds_one_field_and_different_sets_build_two(tmp_path, monkeypatch):
+    built = []
+    real = deck_compare_module.build_field
+
+    def counting(snapshot, commanders, **options):
+        built.append(commanders)
+        return real(snapshot, commanders, **options)
+
+    monkeypatch.setattr(deck_compare_module, "build_field", counting)
+    compare(FIRST, SECOND, tmp_path, snapshot=kinnan_decks(tmp_path, 30), since_days=None)
+    assert len(built) == 1
+    built.clear()
+    compare(FIRST, NO_OVERLAP_COMMANDER, tmp_path, snapshot=kinnan_decks(tmp_path, 30), since_days=None)
+    assert len(built) == 2
+
+
+def _keys_are_strings(value) -> bool:
+    if isinstance(value, dict):
+        return all(isinstance(key, str) and _keys_are_strings(item) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return all(_keys_are_strings(item) for item in value)
+    return True
+
+
+def test_to_dict_has_only_string_keys_before_any_json_round_trip(tmp_path):
+    comparison = compare(FIRST, SECOND, tmp_path)
+    assert _keys_are_strings(comparison.to_dict())
+

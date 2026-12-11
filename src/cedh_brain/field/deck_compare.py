@@ -18,7 +18,7 @@ from cedh_brain.combos import Combo, ComboComparison, ComboReport, compare_combo
 from cedh_brain.commanders import commander_label, commander_names
 from cedh_brain.deck import Deck
 from cedh_brain.deckstats.composition import OVERFLOW_FROM, Composition, composition
-from cedh_brain.deckstats.report import NO_COMMANDER, _load_combos
+from cedh_brain.deckstats.report import _load_combos
 from cedh_brain.deckstats.mana import COLORS, ManaAnalysis, mana_analysis
 from cedh_brain.deckstats.tags import COUNTERSPELL, DRAW, LIMITS as TAG_LIMITS, RAMP, REMOVAL, TagSummary, tag_summary
 from cedh_brain.field.field import BASIC_LANDS, CommanderField, build_field
@@ -190,7 +190,11 @@ class DeckComparison:
 
     def _combo_lines(self) -> list[str]:
         if self.combos is None:
-            reasons = [f"{position} combos not compared: {side.combos_unavailable}" for position, side in self.sides() if side.combos_unavailable]
+            reasons = [
+                f"{position} combos not compared: {side.combos_unavailable}"
+                for position, side in self.sides()
+                if side.combos_unavailable
+            ]
             return reasons or ["combos not compared"]
         return [
             *_combo_rows(f"both ({len(self.combos.both)})", self.combos.both, self.combos),
@@ -232,7 +236,10 @@ class DeckComparison:
                 "both": [asdict(diff) for diff in self.both],
                 "basic_lands": asdict(self.basics),
             },
-            "composition": {"first": asdict(self.first.composition), "second": asdict(self.second.composition)},
+            "composition": {
+                "first": _composition_dict(self.first.composition),
+                "second": _composition_dict(self.second.composition),
+            },
             "mana": {"first": asdict(self.first.mana), "second": asdict(self.second.mana)},
             "tags": {"first": _tags_dict(self.first.tags), "second": _tags_dict(self.second.tags)},
             "combos": _combos_dict(self.combos),
@@ -290,7 +297,10 @@ def _side_rating_lines(position: str, side: DeckSide, ratings: tuple[CardStat, .
     if decks < NO_RATINGS:
         return [f"{position} ({side.label}): no ratings: field too small ({decks} decks, needs {NO_RATINGS})"]
     if not ratings:
-        return [f"{position} ({side.label}), {decks} decks in its field: every card of this deck is in the other deck too"]
+        return [
+            f"{position} ({side.label}), {decks} decks in its field: "
+            "every card of this deck is in the other deck too"
+        ]
     return [f"{position} ({side.label}), {decks} decks in its field (exact), unshared cards:"] + [
         _stat_line(stat) for stat in ratings
     ]
@@ -340,17 +350,26 @@ def _basic_count(counts: dict[str, int]) -> int:
     return sum(quantity for name, quantity in counts.items() if name in BASIC_LANDS)
 
 
-def _field(commanders: frozenset[str], snapshot: Snapshot, since_days, min_players) -> tuple[CommanderField | None, str | None]:
+def _field(
+    commanders: frozenset[str], snapshot: Snapshot, options: dict, built: dict
+) -> tuple[CommanderField | None, str | None]:
+    """One build per commander set: two decks with the same set share it."""
     if not commanders:
         return None, NO_FIELD
-    return build_field(snapshot, commanders, since_days=since_days, min_players=min_players), None
+    if commanders not in built:
+        built[commanders] = build_field(
+            snapshot, commanders, since_days=options["since_days"], min_players=options["min_players"]
+        )
+    return built[commanders], None
 
 
-def _side(resolved: ResolvedDeck, snapshot: Snapshot, combo_cache: Path, fetch, options: dict) -> DeckSide:
+def _side(
+    resolved: ResolvedDeck, snapshot: Snapshot, combo_cache: Path, fetch, options: dict, built: dict
+) -> DeckSide:
     deck = resolved.deck
     commanders = commander_names(entry.name for entry in deck.commanders)
     combos, combos_unavailable = _load_combos(deck, combo_cache, fetch, options["refresh_combos"])
-    field, field_unavailable = _field(commanders, snapshot, options["since_days"], options["min_players"])
+    field, field_unavailable = _field(commanders, snapshot, options, built)
     return DeckSide(
         resolved=resolved,
         commanders=commanders,
@@ -383,8 +402,9 @@ def compare_decks(
 ) -> DeckComparison:
     """Compare two resolved decks of any commanders; a combo or field that cannot be made is reported, not raised."""
     options = {"since_days": since_days, "min_players": min_players, "refresh_combos": refresh_combos}
-    first_side = _side(first, snapshot, combo_cache, fetch, options)
-    second_side = _side(second, snapshot, combo_cache, fetch, options)
+    built: dict[frozenset[str], CommanderField] = {}
+    first_side = _side(first, snapshot, combo_cache, fetch, options, built)
+    second_side = _side(second, snapshot, combo_cache, fetch, options, built)
     only_first, only_second, both = _card_lists(_card_counts(first.deck), _card_counts(second.deck))
     same = bool(first_side.commanders) and first_side.commanders == second_side.commanders
     combos = None
@@ -437,6 +457,11 @@ def _side_dict(side: DeckSide) -> dict:
         "field_unavailable": side.field_unavailable,
         "combos_unavailable": side.combos_unavailable,
     }
+
+
+def _composition_dict(comp: Composition) -> dict:
+    """The curve's mana values become strings, so every key in the JSON-ready dict is a string."""
+    return {**asdict(comp), "curve": {str(value): count for value, count in comp.curve.items()}}
 
 
 def _tags_dict(tags: TagSummary) -> dict:

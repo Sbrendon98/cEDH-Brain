@@ -86,7 +86,8 @@ def test_json_is_the_report_as_plain_json(tmp_path, capsys):
     assert data["same_commanders"] is True
     assert [row["name"] for row in data["cards"]["only_first"]] == ["Counterspell"]
     assert data["cards"]["basic_lands"] == {"first": 2, "second": 1}
-    assert set(data) >= {"first", "second", "cards", "composition", "mana", "tags", "combos", "field_ratings", "credits"}
+    expected = {"first", "second", "cards", "composition", "mana", "tags", "combos", "field_ratings", "credits"}
+    assert set(data) >= expected
 
 
 def test_different_commanders_are_reported_as_not_comparable(tmp_path, capsys):
@@ -112,6 +113,13 @@ def test_a_window_and_all_time_together_are_refused(tmp_path, capsys):
     with pytest.raises(SystemExit):
         script.main([str(first), str(second), "--since-days", "30", "--all-time"])
     assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_an_unsupported_link_exits_one_with_the_import_message(tmp_path, capsys):
+    store_snapshot(tmp_path)
+    second = deck_file(tmp_path, "b.txt", SECOND)
+    assert script.main(["https://example.com/deck/123", str(second)]) == 1
+    assert "cannot load a deck: unsupported link: https://example.com/deck/123" in capsys.readouterr().err
 
 
 def test_a_nonpositive_min_players_is_rejected_by_the_parser(tmp_path, capsys):
