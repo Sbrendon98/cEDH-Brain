@@ -37,6 +37,7 @@ class CardData:
     color_identity: tuple[str, ...]
     legalities: Mapping[str, str]
     image_uri: str | None
+    scryfall_uri: str | None = None
     produced_mana: tuple[str, ...] = ()
     layout: str = ""
     front_type_line: str = ""
@@ -66,6 +67,7 @@ class CardData:
             color_identity=tuple(data.get("color_identity", ())),
             legalities=dict(data.get("legalities", {})),
             image_uri=image_uri,
+            scryfall_uri=data.get("scryfall_uri"),
             produced_mana=_produced_mana(data),
             layout=data.get("layout", ""),
             front_type_line=front_type_line,

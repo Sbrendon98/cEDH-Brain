@@ -898,3 +898,15 @@ def test_a_card_store_creates_its_cache_folder_on_first_save(tmp_path):
     card = CardStore(deep, fetch).get("Sol Ring")
     assert card.name == "Sol Ring"
     assert len(list(deep.glob("*.json"))) == 1
+
+
+def test_the_scryfall_page_uri_is_kept_when_the_record_has_one(cache_dir):
+    payload = scryfall_card()
+    payload["scryfall_uri"] = "https://scryfall.test/card/sol-ring"
+    card = CardStore(cache_dir, SavedResponses([("cards/named", payload)])).get("Sol Ring")
+    assert card.scryfall_uri == "https://scryfall.test/card/sol-ring"
+
+
+def test_a_record_without_a_page_uri_reads_as_none(cache_dir):
+    card = CardStore(cache_dir, SavedResponses([("cards/named", scryfall_card())])).get("Sol Ring")
+    assert card.scryfall_uri is None
