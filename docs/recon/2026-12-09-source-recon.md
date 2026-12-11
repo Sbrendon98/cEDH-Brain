@@ -419,6 +419,6 @@ The spec's end-to-end step 6, the same question through the chat route and the p
   snapshot on disk; the chat route read the same snapshot and the cached card and combo records (`data/cards`,
   `data/combos`) with no request, because the deck was already analysed in the plan 7 live run.
 
-Earlier, while building, one planned live point was used to ground the saved rulings fixture: no — kept offline; see
-the note in `tests/fixtures/scryfall/kinnan-bonder-prodigy-rulings.json` (rulings text copied from the owner's saved
-Kinnan card database; Scryfall's date and source fields are not in that copy, so dates print "date not saved").
+Note on the saved rulings fixture: its rulings text was copied verbatim from the owner's saved Kinnan card database
+(`kinnan_card_db.md`), not captured from a live Scryfall response; that copy keeps no Scryfall dates or sources, so
+dates print "date not saved". A real captured response would replace it at the next live card check.
