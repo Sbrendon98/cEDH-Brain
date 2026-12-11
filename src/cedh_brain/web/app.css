@@ -309,3 +309,5 @@ footer { padding: 1.25rem max(1rem, calc((100vw - 80rem) / 2)) 2rem; color: var(
   .stat-row { grid-template-columns: 1fr 1fr; gap: .7rem; }
   .stat .value { font-size: 1.25rem; }
 }
+
+.stat .value.na { font-size: 1.1rem; }

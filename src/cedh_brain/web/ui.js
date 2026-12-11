@@ -122,9 +122,10 @@ const App = (() => {
     const windows = WINDOWS.some(([value]) => value === app.filters.since_days) ? WINDOWS : [...WINDOWS, [app.filters.since_days, `${app.filters.since_days} days`]].sort((a, b) => (a[0] === null) - (b[0] === null) || a[0] - b[0]);
     const windowLabel = value => (value === null ? "All Time" : { 30: "Past Month", 90: "Past 3 Months", 180: "Past 6 Months", 365: "Past Year" }[value] || `Past ${value} Days`);
     const sizeLabel = value => (value === null ? "All Events" : `${value}+ Players`);
-    const windowSelect = h("select", { id: "f-window", "aria-label": "Window before the newest tournament" },
+    const idp = style === "dashboard" ? "d" : "f";
+    const windowSelect = h("select", { id: `${idp}-window`, "aria-label": "Window before the newest tournament" },
       windows.map(([value, label]) => h("option", { value: String(value), selected: app.filters.since_days === value }, style === "dashboard" ? windowLabel(value) : label)));
-    const sizeSelect = h("select", { id: "f-size", "aria-label": "Smallest tournament size" },
+    const sizeSelect = h("select", { id: `${idp}-size`, "aria-label": "Smallest tournament size" },
       SIZES.map(([value, label]) => h("option", { value: String(value), selected: app.filters.min_players === value }, style === "dashboard" ? sizeLabel(value) : label)));
     const changed = () => {
       app.filters = {

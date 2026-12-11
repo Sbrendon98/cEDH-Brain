@@ -108,9 +108,10 @@
     const readOnly = isPreview || (latest !== null && version !== latest);
     const draft = !isPreview && !readOnly && localStorage.getItem(draftKey(id, version));
 
-    const data = { deck, ratings: null, stats: null, combosFallback: null };
+    const data = { deck, ratings: null, stats: null, combosFallback: null, summary: null };
     const root = h("div", { class: "deck-screen" });
-    root.append(header(), App.sectionLinks([["cards", "Cards"], ["legality", "Legality"], ["ratings", "Ratings"], ["insights", "Insights"], ["combos", "Combos"], ["composition", "Composition"], ["mana", "Mana and hands"], ["associations", "Associations"]]));
+    const dash = dashboard();
+    root.append(actions(), dash, App.sectionLinks([["cards", "Cards"], ["legality", "Legality"], ["ratings", "Ratings"], ["insights", "Insights"], ["combos", "Combos"], ["composition", "Composition"], ["mana", "Mana and hands"], ["associations", "Associations"]]));
     const sections = {};
     for (const [key, title] of [["cards", "Cards"], ["legality", "Legality"], ["ratings", "Card ratings"], ["insights", "Insights"], ["combos", "Combos against the field"], ["composition", "Composition against the field"], ["mana", "Mana and opening hands"], ["associations", "Associations"]]) {
       sections[key] = h("section", { class: "block", id: `sec-${key}`, tabindex: "-1" }, h("h2", {}, title), h("p", { class: "muted" }, "Loading…"));
@@ -121,10 +122,15 @@
 
     renderLegality();
     renderCards();
+    get(`/api/analysis/summary?${refQuery}`).then(summary => {
+      data.summary = summary;
+      if (current()) renderDashboard();
+    }).catch(error => fail(["dashboard"], error));
     get(`/api/analysis/ratings?${refQuery}`).then(ratings => {
       data.ratings = ratings;
       if (current()) App.setProvenance(ratings.provenance);
       renderCards(); renderRatings(); renderInsights(); renderComposition(); renderAssociations(); renderCombos();
+      if (current()) renderDashboard();
     }).catch(error => fail(["ratings", "insights", "composition", "associations", "combos"], error));
     get(`/api/analysis/stats?${refQuery}`).then(stats => {
       data.stats = stats;
@@ -132,8 +138,153 @@
     }).catch(error => fail(["mana"], error));
     return root;
 
-    /* ---- header ---- */
-    function header() {
+    /* ---- the summary dashboard beside the commander's card image ---- */
+    function dashboard() {
+      const box = h("section", { class: "card dashboard", id: "dashboard" },
+        h("div", { class: "art", id: "dash-art" }, h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Loading the commander…")),
+        h("div", { class: "dash-main" },
+          h("div", { class: "commander-line", id: "dash-commander" }, ""),
+          h("h1", { id: "dash-title" }, name || "Deck",
+            isPreview ? h("span", { class: "readonly", id: "readonly-mark" }, "read-only preview")
+              : readOnly ? h("span", { class: "readonly", id: "readonly-mark" }, `read-only: version ${version} of ${latest}`)
+                : h("span", { class: "badge" }, `version ${version}`),
+            draft ? h("span", { class: "unsaved", id: "unsaved-mark" }, " unsaved changes") : ""),
+          h("p", { class: "cmd-note" }, "DECKLIST STATS"),
+          h("div", { class: "stat-rows", id: "dash-decklist" }, h("div", { class: "stat-row" },
+            placeholderCell("Deck Rating"), placeholderCell("Win Rate Δ"), placeholderCell("Conv. Δ"), placeholderCell("Cards Analyzed"))),
+          h("p", { class: "cmd-note" }, "COMMANDER STATS"),
+          h("div", { class: "stat-rows", id: "dash-commander" }, h("div", { class: "stat-row" },
+            placeholderCell("Meta Share"), placeholderCell("Cmdr Win Rate"), placeholderCell("Conv. Score"), placeholderCell("Total Games"))),
+          h("p", { class: "stat-legend", id: "dash-filters" }, "Showing data ", ...App.filterControls("dashboard"))));
+      return box;
+    }
+
+    function placeholderCell(label) {
+      return h("div", { class: "stat cell" }, h("div", { class: "label" }, label), h("div", { class: "value skeleton", "aria-hidden": "true" }, " "));
+    }
+
+    function renderDashboard() {
+      const box = document.getElementById("dashboard");
+      if (!box || !current()) return;
+      const s = data.summary;
+      if (s && !box.dataset.art) {
+        box.dataset.art = "1";
+        const art = box.querySelector("#dash-art");
+        const cards = s.commander_cards || [];
+        art.replaceChildren(...(cards.length ? cards.map(cardImage) : [h("p", { class: "empty" }, "No commander known.")]));
+        const line = box.querySelector("#dash-commander");
+        const pairLabel = cards.length > 1 ? h("span", { class: "badge" }, "A / B") : "";
+        line.replaceChildren(...cards.flatMap(c => [h("span", { class: "pips" }, ...pips(c.color_identity || [])), h("span", {}, c.name)]), pairLabel);
+      }
+      const deckRow = box.querySelector("#dash-decklist .stat-row");
+      const cmdRow = box.querySelector("#dash-commander .stat-row");
+      if (s) {
+        const d = s.deck || {};
+        deckRow.replaceChildren(
+          deckRatingCell(),
+          deltaCell("Win Rate Δ", d.win_rate && d.win_rate.difference, "vs commander average", v => App.signed(v * 100) + "%", d.matching_decks),
+          deltaCell("Conv. Δ", d.conversion_score && d.conversion_score.difference, "vs commander average", v => App.signed(v), d.matching_decks),
+          cardsAnalyzedCell());
+        const c = s.commander;
+        cmdRow.replaceChildren(
+          metaShareCell(c), commanderWinCell(c), conversionCell(c), gamesCell(c));
+      } else {
+        deckRow.querySelector(".cell").replaceWith(deckRatingCell());
+      }
+    }
+
+    function deckRatingCell() {
+      const r = data.ratings && data.ratings.deck_rating;
+      if (!r) return placeholderCell("Deck Rating");
+      const value = r.rating === null ? App.na(r.reason) : h("span", { class: r.rating === "Strong" ? "good" : r.rating === "Sub-optimal" ? "badv" : "" }, r.rating);
+      const shares = r.shares;
+      const shareText = shares && shares.Strong !== null
+        ? `from ${r.rated} rated cards: ${(shares.Strong * 100).toFixed(0)}% Strong · ${(shares.Average * 100).toFixed(0)}% Average · ${(shares["Sub-optimal"] * 100).toFixed(0)}% Sub-optimal`
+        : `0 of ${r.rated_of} cards rated`;
+      return h("div", { class: "stat cell", title: r.rule },
+        h("div", { class: "label" }, "Deck Rating"),
+        h("div", { class: "value" }, value, h("span", { class: "kind kind-counted" }, "counted")),
+        h("div", { class: "sub" }, shareText, " — derived from the per-card ratings, not a composite score"));
+    }
+
+    function deltaCell(label, difference, sub, fmt, matching) {
+      if (!difference) return h("div", { class: "stat cell" }, h("div", { class: "label" }, label), h("div", { class: "value" }, App.na("the package analysis did not return a difference")));
+      if (difference.value === null || difference.value === undefined)
+        return h("div", { class: "stat cell" }, h("div", { class: "label" }, label),
+          h("div", { class: "value na" }, "n/a"), h("div", { class: "sub" }, difference.reason || "not available"));
+      const cls = App.deltaClass(difference.value);
+      const glyph = difference.value > 0 ? "▲ " : difference.value < 0 ? "▼ " : "± ";
+      const sample = matching !== undefined && matching !== null ? `${matching} matching decks` : "";
+      return h("div", { class: "stat cell", title: App.interval(difference.low, difference.high, fmt) },
+        h("div", { class: "label" }, label),
+        h("div", { class: `value ${cls}` }, `${glyph}${fmt(difference.value)}`, h("span", { class: "kind kind-estimate" }, "estimate")),
+        h("div", { class: "sub" }, `${sub}${sample ? ` · ${sample}` : ""}`));
+    }
+
+    function cardsAnalyzedCell() {
+      const ca = data.ratings && data.ratings.cards_analysed;
+      if (!ca) return placeholderCell("Cards Analyzed");
+      return h("div", { class: "stat cell" },
+        h("div", { class: "label" }, "Cards Analyzed"),
+        h("div", { class: "value" }, String(ca.analysed), h("span", { class: "kind kind-counted" }, "counted")),
+        h("div", { class: "sub" }, `of ${ca.total} deck cards (nonland, commander excluded)`));
+    }
+
+    function metaShareCell(c) {
+      const share = c.meta_share || {};
+      return h("div", { class: "stat cell" },
+        h("div", { class: "label" }, "Meta Share"),
+        h("div", { class: "value" }, share.share === null || share.share === undefined ? App.na(share.reason || "no decks") : `${(share.share * 100).toFixed(1)}%`, h("span", { class: "kind kind-counted" }, "counted")),
+        h("div", { class: "sub" }, share.share === null || share.share === undefined ? "" : `of all decks: ${share.matching} of ${share.submitted} with a submitted list`));
+    }
+
+    function commanderWinCell(c) {
+      const win = c.win || {};
+      return h("div", { class: "stat cell", title: App.interval(win.low, win.high, App.pct) },
+        h("div", { class: "label" }, "Cmdr Win Rate"),
+        h("div", { class: "value" }, win.value === null || win.value === undefined ? App.na("no games with a known record") : App.pct(win.value), h("span", { class: "kind kind-estimate" }, "estimate")),
+        h("div", { class: "sub" }, `${c.decks} decks · ${c.games} games`));
+    }
+
+    function conversionCell(c) {
+      const conv = c.conversion || {};
+      return h("div", { class: "stat cell", title: App.interval(conv.low, conv.high, v => v.toFixed(0)) },
+        h("div", { class: "label" }, "Conv. Score"),
+        h("div", { class: "value" }, conv.value === null || conv.value === undefined ? App.na("no entries with a known top cut") : conv.value.toFixed(0), h("span", { class: "kind kind-estimate" }, "estimate")),
+        h("div", { class: "sub" }, "top cut performance · 100 = as many cuts as expected"));
+    }
+
+    function gamesCell(c) {
+      return h("div", { class: "stat cell" },
+        h("div", { class: "label" }, "Total Games"),
+        h("div", { class: "value" }, String(c.games), h("span", { class: "kind kind-counted" }, "counted")),
+        h("div", { class: "sub" }, "recorded matches"));
+    }
+
+    function pips(colors) {
+      return colors.map(color => h("span", { class: `pip pip-${color}`, title: color === "C" ? "colourless" : color }, color));
+    }
+
+    function cardImage(c) {
+      const box = h("figure", { class: "art-slot", style: "margin:0" });
+      if (c.image_uri) {
+        const img = h("img", { src: c.image_uri, alt: `${c.name} card image`, width: "210", height: "293", loading: "lazy" });
+        img.onerror = () => { img.replaceWith(imagePlaceholder(c)); };
+        box.append(img);
+      } else box.append(imagePlaceholder(c));
+      return box;
+    }
+
+    function imagePlaceholder(c) {
+      return h("div", { class: "placeholder", "data-placeholder": "true", role: "img",
+          "aria-label": `${c.name}, colour identity ${((c.color_identity || []).join(" ")) || "colourless"}` },
+        h("strong", {}, c.name),
+        h("div", { class: "pips" }, ...pips(c.color_identity || [])),
+        c.scryfall_uri ? h("a", { href: c.scryfall_uri, target: "_blank", rel: "noopener" }, "View on Scryfall") : h("span", {}, "no image available"));
+    }
+
+    /* ---- the actions row under the dashboard ---- */
+    function actions() {
       const actions = h("p", { class: "row" });
       if (isPreview) {
         const saveName = h("input", { type: "text", id: "save-name", value: name || "My deck", "aria-label": "Name for the saved deck" });
@@ -154,11 +305,8 @@
       } else {
         actions.append(h("a", { href: `#/deck/${enc(id)}` }, "Back to the latest version"), " · ", h("a", { href: `#/edit/${enc(id)}` }, "Versions and edit"));
       }
-      return h("div", {},
-        h("h1", {}, isPreview ? "Unsaved deck" : `${name}`, " ", isPreview ? h("span", { class: "readonly", id: "readonly-mark" }, "read-only preview") : readOnly ? h("span", { class: "readonly", id: "readonly-mark" }, `read-only: version ${version} of ${latest}`) : h("span", { class: "muted" }, `version ${version}`),
-          draft ? h("span", { class: "unsaved", id: "unsaved-mark" }, " unsaved changes") : ""),
-        actions,
-        draft ? h("p", {}, "You have unsaved edits to this deck. ", h("a", { href: `#/edit/${enc(id)}` }, "Continue editing")) : "");
+      return h("div", { class: "deck-actions" }, actions,
+        draft ? h("p", { class: "note" }, "You have unsaved edits to this deck. ", h("a", { href: `#/edit/${enc(id)}` }, "Continue editing")) : "");
     }
 
     function renameForm() {
