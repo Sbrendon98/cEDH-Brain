@@ -9,9 +9,9 @@ import mutate_progress as mp  # noqa: E402
 
 
 def test_bar_at_zero_mid_and_full():
-    assert mp.render(0, 40, 0, 0, 0) == "[----------]   0%   0/40  killed 0, survived 0  elapsed 0s"
-    assert mp.render(17, 40, 16, 1, 92) == "[####------]  42%  17/40  killed 16, survived 1  elapsed 1m32s"
-    assert mp.render(40, 40, 40, 0, 125) == "[##########] 100%  40/40  killed 40, survived 0  elapsed 2m5s"
+    assert mp.render(0, 40, 0, 0, 0) == "[----------]   0% of 40 selected sites  0/40  killed 0, survived 0  elapsed 0s"
+    assert mp.render(17, 40, 16, 1, 92) == "[####------]  42% of 40 selected sites  17/40  killed 16, survived 1  elapsed 1m32s"
+    assert mp.render(40, 40, 40, 0, 125) == "[##########] 100% of 40 selected sites  40/40  killed 40, survived 0  elapsed 2m5s"
 
 
 def test_bar_without_a_total():
@@ -195,3 +195,75 @@ def test_several_files_show_per_file_and_overall_bars():
 def test_scan_output_is_parsed_from_the_real_format():
     assert mp.scan_total_from_text("Scan: 40 mutation sites in src/a.py\n") == 40
     assert mp.scan_total_from_text("No source files to mutate.\n") is None
+
+
+def test_exit_code_one_passes_through():
+    def spawn(cmd, on_stdout, on_stderr):
+        return 1
+
+    code = mp.run_files(
+        ["src/a.py"], [], "mutator", out=lambda line: None,
+        terminal=False, spawn=spawn, scan_results={"src/a.py": (0, None)},
+    )
+    assert code == 1
+
+
+def test_exit_code_first_unexpected_wins_when_no_two_or_three():
+    def spawn(cmd, on_stdout, on_stderr):
+        return 1 if cmd[-1] == "src/c.py" else 0
+
+    code = mp.run_files(
+        ["src/a.py", "src/b.py", "src/c.py"], [], "mutator", out=lambda line: None,
+        terminal=False, spawn=spawn,
+        scan_results={"src/a.py": (0, None), "src/b.py": (0, None), "src/c.py": (0, None)},
+    )
+    assert code == 1
+
+
+def test_exit_code_three_wins_over_unexpected():
+    def spawn(cmd, on_stdout, on_stderr):
+        return 3 if cmd[-1] == "src/a.py" else 0
+
+    code = mp.run_files(
+        ["src/a.py", "src/b.py"], [], "mutator", out=lambda line: None,
+        terminal=False, spawn=spawn,
+        scan_results={"src/a.py": (0, None), "src/b.py": (0, None)},
+    )
+    assert code == 3
+
+
+def test_exit_code_two_wins_over_three():
+    def spawn(cmd, on_stdout, on_stderr):
+        return 2 if cmd[-1] == "src/a.py" else 3
+
+    code = mp.run_files(
+        ["src/a.py", "src/b.py"], [], "mutator", out=lambda line: None,
+        terminal=False, spawn=spawn,
+        scan_results={"src/a.py": (0, None), "src/b.py": (0, None)},
+    )
+    assert code == 2
+
+
+def test_exit_code_all_zero_is_zero():
+    def spawn(cmd, on_stdout, on_stderr):
+        return 0
+
+    code = mp.run_files(
+        ["src/a.py", "src/b.py"], [], "mutator", out=lambda line: None,
+        terminal=False, spawn=spawn,
+        scan_results={"src/a.py": (0, None), "src/b.py": (0, None)},
+    )
+    assert code == 0
+
+
+def test_exit_code_no_files_is_two():
+    code = mp.run_files(
+        [], [], "mutator", out=lambda line: None, terminal=False, spawn=None,
+        scan_results={},
+    )
+    assert code == 2
+
+
+def test_bar_labels_the_percentage_as_selected_sites():
+    assert "42% of 40 selected sites" in mp.render(17, 40, 16, 1, 0)
+    assert "selected sites" not in mp.render(0, None, 0, 0, 0)

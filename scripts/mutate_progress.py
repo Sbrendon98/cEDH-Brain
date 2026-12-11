@@ -31,8 +31,12 @@ Every other flag is passed through to the mutator unchanged.
   --mutator PATH   mutator launcher to run (default: .tools/mutator/mutator)
   -h, --help       show this help and exit
 
+The percentage counts the sites selected for THIS run (`--mutate-all`
+and `--no-coverage` select every site; a differential run selects only
+survivors and sites in changed functions), not the mutator's kill rate.
+
 Exit codes are the mutator's own: 0 all killed, 2 baseline failed,
-3 a mutant survived.
+3 a mutant survived. Any other exit code is returned as it is.
 """
 
 def _default_mutator() -> str:
@@ -67,7 +71,7 @@ def render(
     percent = min(100, round(done * 100 / total)) if total else 100
     filled = round(percent * width / 100)
     bar = "#" * filled + "-" * (width - filled)
-    return f"[{bar}] {percent:3d}% {done:>3}/{total}  {counts}  {tail}"
+    return f"[{bar}] {percent:3d}% of {total} selected sites  {done}/{total}  {counts}  {tail}"
 
 
 def scan_total_from_text(text: str) -> int | None:
@@ -246,7 +250,10 @@ def run_files(
         return 2
     if any(code == 3 for code in exit_codes):
         return 3
-    return 0 if exit_codes else 2
+    for code in exit_codes:
+        if code != 0:
+            return code
+    return 2 if not exit_codes else 0
 
 
 def _scan_total(mutator: str, path: str, spawn: Callable) -> tuple[int | None, str | None]:
