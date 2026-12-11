@@ -493,7 +493,12 @@ def test_the_summary_carries_the_commanders_best_lists_and_one_opens_as_a_previe
     assert lists[0]["commanders"] == [KINNAN]
     top = lists[0]
     status, entry = api.get(f"/api/decks/entry?tid={top['tid']}&player={top['player_id']}")
-    assert status == 200 and entry["token"] and entry["deck"]["commanders"]
+    assert status == 200 and entry["token"]
+    assert entry["deck"]["commanders"][0]["quantity"] == 1
+    assert len(entry["deck"]["cards"]) > 90
+    front = lambda name: name.split(" // ")[0].strip()
+    served = {front(card["name"]) for card in entry["deck"]["cards"]}
+    assert {front(card["name"]) for card in top["cards"]} <= served
     status, stats = api.get(f"/api/analysis/stats?deck=preview:{entry['token']}")
     assert status == 200 and stats["provenance"]["deck"]["commander"] == KINNAN
 
@@ -501,3 +506,22 @@ def test_the_summary_carries_the_commanders_best_lists_and_one_opens_as_a_previe
 def test_an_unknown_tournament_entry_is_404(api):
     status, data = api.get("/api/decks/entry?tid=nope&player=nope")
     assert status == 404
+
+
+def test_the_search_endpoint_finds_a_typed_card(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/search?deck={deck_id}&q=Sol")
+    assert status == 200
+    names = [hit["name"] for hit in data["hits"]]
+    assert any("Sol Ring" in name for name in names)
+
+
+def test_a_preview_source_must_be_text_and_a_dismiss_note_must_be_text(api):
+    status, data = api.post("/api/decks/preview", {"source": 123})
+    assert status == 400
+    deck_id = save(api)
+    status, suggestion = api.post(f"/api/decks/{deck_id}/suggestions",
+                                  {"base_version": 1, "card_out": "Sol Ring", "card_in": "Mana Vault", "reason": "why", "author": "owner"})
+    assert status == 201
+    status, data = api.post(f"/api/decks/{deck_id}/suggestions/{suggestion['id']}/dismiss", {"note": 123})
+    assert status == 400

@@ -18,7 +18,7 @@
 
   App.screens.package = async (args, query) => {
     const listing = await get("/api/decks");
-    const commander = h("input", { type: "text", id: "p-commander", name: "commander", size: 50, value: query.get("commander") || "" });
+    const commander = h("input", { type: "text", id: "p-commander", name: "commander", value: query.get("commander") || "" });
     const include = h("textarea", { id: "p-include", name: "include", rows: 4, "aria-label": "Cards every matching deck holds, one per line" }, query.getAll("include").join("\n"));
     const exclude = h("textarea", { id: "p-exclude", name: "exclude", rows: 4, "aria-label": "Cards no matching deck holds, one per line" }, query.getAll("exclude").join("\n"));
     const any = h("textarea", { id: "p-any", name: "any", rows: 4, "aria-label": "Cards shown but never a filter, one per line" }, query.getAll("any").join("\n"));
@@ -104,7 +104,7 @@
 
   App.screens.threat = async (args, query) => {
     const labels = query.getAll("c");
-    const inputs = [0, 1, 2, 3].map(i => h("input", { type: "text", id: `t-c${i + 1}`, name: `c${i + 1}`, size: 40, value: labels[i] || "", "aria-label": `Commander ${i + 1}` }));
+    const inputs = [0, 1, 2, 3].map(i => h("input", { type: "text", id: `t-c${i + 1}`, name: `c${i + 1}`, value: labels[i] || "", "aria-label": `Commander ${i + 1}` }));
     const form = h("form", { id: "threat-form" }, h("div", { class: "row" }, inputs.map((input, i) => h("label", {}, `Commander ${i + 1}`, input))),
       h("p", { class: "muted" }, "One to four commanders, a partner pair as “A / B”. Each is read in its own field over the same window."),
       h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Analyse the pod")));

@@ -534,6 +534,7 @@ def test_unrated_cards_are_counted_but_never_change_the_word():
 def test_no_rated_card_is_none_with_a_reason_never_a_zero():
     summary = deck_rating_summary({"A": "Not enough data"})
     assert summary["rating"] is None and summary["reason"]
+    assert summary["rated"] == 0 and summary["rated_of"] == 1
     assert all(share is None for share in summary["shares"].values())
 
 

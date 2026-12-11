@@ -332,3 +332,14 @@ footer { padding: 1.25rem max(1rem, calc((100vw - 80rem) / 2)) 2rem; color: var(
 .panel-art .art-slot { max-width: 180px; width: 100%; }
 .combo-list li { border-bottom: 1px solid var(--border); padding: .45rem 0; }
 .thumb-holder { display: inline-flex; }
+
+input, select, textarea { max-width: 100%; }
+form .row { min-width: 0; }
+@media (max-width: 480px) {
+  .stat-row { grid-template-columns: 1fr 1fr; }
+  #dash-filters { flex-wrap: wrap; }
+}
+
+/* long tables and wide rows scroll inside their section instead of the page */
+section.block { overflow-x: auto; }
+.deck-actions, .stat-rows, .dashboard { min-width: 0; }

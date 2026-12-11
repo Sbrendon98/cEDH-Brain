@@ -115,7 +115,7 @@
     }
 
     function saveBlock() {
-      const note = h("input", { type: "text", id: "note", name: "note", required: true, size: 50, placeholder: "what changed and why" });
+      const note = h("input", { type: "text", id: "note", name: "note", required: true, placeholder: "what changed and why" });
       const form = h("form", { id: "save-form" }, h("div", { class: "row" }, h("label", { for: "note" }, "Change note"), note,
         h("button", { type: "submit", class: "primary", id: "save-version" }, "Save version"),
         h("button", { type: "button", id: "discard", disabled: !state.dirty, onclick: () => { localStorage.removeItem(key); App.route(); } }, "Discard unsaved changes")));
@@ -195,7 +195,7 @@
 
     const cardOut = h("input", { type: "text", id: "s-out", placeholder: "card to take out (optional)" });
     const cardIn = h("input", { type: "text", id: "s-in", placeholder: "card to put in (optional)" });
-    const reason = h("input", { type: "text", id: "s-reason", required: true, size: 40 });
+    const reason = h("input", { type: "text", id: "s-reason", required: true });
     const form = h("form", { id: "suggestion-form" }, h("div", { class: "row" },
       h("label", {}, "Take out", cardOut), h("label", {}, "Put in", cardIn), h("label", {}, "Reason", reason), h("button", { type: "submit" }, "Add a suggestion")));
     form.onsubmit = async event => {

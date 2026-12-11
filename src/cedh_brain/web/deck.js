@@ -393,8 +393,12 @@ function imagePlaceholder(c) {
       App.openPanel(opener, h("h2", {}, cardName), h("p", { class: "muted" }, "Loading…"));
       try {
         const detail = await get(`/api/analysis/card?${refQuery}&name=${enc(cardName)}`);
+        if (document.getElementById("panel").hidden) return; // the owner closed it while the card was loading
         App.openPanel(opener, h("h2", {}, detail.card.name), ...cardPanel(detail));
-      } catch (error) { App.openPanel(opener, h("h2", {}, cardName), errorBox(error)); }
+      } catch (error) {
+        if (document.getElementById("panel").hidden) return;
+        App.openPanel(opener, h("h2", {}, cardName), errorBox(error));
+      }
     }
 
     /* ---- the commander's best tournament lists ---- */

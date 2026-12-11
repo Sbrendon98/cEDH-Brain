@@ -115,3 +115,27 @@ def test_a_standing_without_a_full_deck_is_not_listed_and_unknown_records_come_l
     ])
     lists = best_lists(snapshot, [KINNAN], since_days=None)
     assert [item.player_name for item in lists] == ["ana", "dan"]
+
+
+def test_basics_and_commanders_never_enter_a_best_list_and_cut_follows_the_tournament():
+    from cedh_brain.snapshot import Snapshot, Standing, Tournament
+    from pathlib import Path
+    full = tuple(("Forest", None, 1) for _ in range(98))
+    cut_ids = frozenset({"id-ana"})
+    tournaments = [
+        Tournament("t1", "T t1", NOW, 4, (
+            Standing("ana", "id-ana", 5, 0, 0, (KINNAN,), (("Sol Ring", None, 1),) + full),
+            Standing("filler", "id-f1", 1, 0, 2, (), None),
+        ) + tuple(Standing(f"f{n}", f"id-f{n}", 1, 0, 2, (), None) for n in range(2, 60)), cut_ids),
+        Tournament("t2", "T t2", NOW, 4, (
+            Standing("bob", "id-bob", 5, 0, 0, (KINNAN,), (("Sol Ring", None, 1),) + full),
+        ) + tuple(Standing(f"f{n}", f"id-f{n}", 1, 0, 2, (), None) for n in range(99)), cut_ids),
+        Tournament("t3", "T t3", NOW, 4, (
+            Standing("cat", "id-cat", 5, 0, 0, (KINNAN,), (("Sol Ring", None, 1),) + full),
+        ) + tuple(Standing(f"f{n}", f"id-f{n}", 1, 0, 2, (), None) for n in range(99)), frozenset(), False),
+    ]
+    snapshot = Snapshot(Path("unused"), tournaments)
+    lists = {item.player_name: item for item in best_lists(snapshot, [KINNAN], since_days=None)}
+    assert all(name not in dict(lists["ana"].cards) for name in ("Forest", KINNAN))
+    assert lists["ana"].cut is True and lists["bob"].cut is False  # bob did not make the known cut
+    assert lists["cat"].cut is None  # the tournament's cut is unknown here, so no cut is claimed
