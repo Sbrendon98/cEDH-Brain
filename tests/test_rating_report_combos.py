@@ -82,6 +82,12 @@ def test_the_two_sections_say_how_they_relate(tmp_path):
     assert lines_of(report, SECTION)[0].endswith("so a combo can be in both sections")
 
 
+def test_a_failed_deck_request_does_not_claim_the_deck_combos_are_listed(tmp_path):
+    associations = "\n".join(lines_of(report_of(tmp_path, Requests(deck_fails=True)), "Associations"))
+    assert "every combo of this deck" not in associations
+    assert "not listed under Combos against the field: its request failed (see its no combo rows line)" in associations
+
+
 def test_a_failed_deck_request_is_reported_and_the_rest_prints(tmp_path):
     report = report_of(tmp_path, Requests(deck_fails=True))
     assert lines_of(report, SECTION)[1].startswith("no combo rows: Commander Spellbook could not load combos: deck down")

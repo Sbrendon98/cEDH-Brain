@@ -40,6 +40,10 @@ ASSOCIATIONS_RELATION = (
     "the combo lines here are the associations that passed their guard; every combo of this deck with its field play "
     "rate is under Combos against the field"
 )
+ASSOCIATIONS_RELATION_UNAVAILABLE = (
+    "the combo lines here are the associations that passed their guard; the deck's combos are not listed under "
+    "Combos against the field: its request failed (see its no combo rows line)"
+)
 
 
 def _jaccard(left: frozenset[str], right: frozenset[str]) -> float:
@@ -160,7 +164,7 @@ class RatingReport:
             lines.append(f"Combos unavailable: {self.combos_unavailable}")
         elif self.combos is not None:
             lines.append(_family_count("combos", self.combos))
-            lines.append(ASSOCIATIONS_RELATION)
+            lines.append(ASSOCIATIONS_RELATION_UNAVAILABLE if self.deck_combos.reason else ASSOCIATIONS_RELATION)
             lines += self._combo_lines()
         lines += self._build_lines()
         return lines
