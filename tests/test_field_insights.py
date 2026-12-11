@@ -2,7 +2,7 @@ import pytest
 
 from cedh_brain.field.insights import Insight, InsightRules, Insights, insights, insights_from_stats
 from cedh_brain.field.shrinkage import Shrunk
-from cedh_brain.field.ratings import CardStat, RatingRules, rate_deck
+from cedh_brain.field.ratings import CardStat, RatingRules, card_stats, rate_deck
 from tests.helpers_field import KINNAN, field_of, insight_entries, three_twin_cards
 
 SIZE = 1000  # field size of the hand-made statistics below
@@ -166,6 +166,12 @@ def test_a_missing_card_with_an_unknown_difference_is_shown_with_none():
 def test_a_missing_card_shows_its_difference_when_known():
     (item,) = run([stat("Known", 0.7, 0.02)], set()).popular_missing
     assert item.win_delta is not None and "+2.00 points" in item.reason
+
+
+def test_a_stat_with_no_play_rate_is_never_a_missing_card_and_does_not_break_the_group():
+    unknown = card_stats(field_of([]), ["Ghost"])["Ghost"]
+    assert unknown.play_rate is None
+    assert names(run([unknown, stat("Known", 0.7, 0.02)], set()).popular_missing) == ["Known"]
 
 
 # ---- reasons and rule texts

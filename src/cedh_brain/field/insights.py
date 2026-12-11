@@ -178,7 +178,7 @@ def insights_from_stats(
     cutting = _group(deck_stats, lambda s: _is_cut(s, rules), _by_difference_worst_first, rules.limit)
     missing = _group(
         (stat for name, stat in stats.items() if name not in deck and name not in commanders),
-        lambda s: s.play_rate >= rules.missing_play_rate,
+        lambda s: s.play_rate is not None and s.play_rate >= rules.missing_play_rate,
         lambda s: (-s.play_rate, s.name),
         rules.limit,
     )
