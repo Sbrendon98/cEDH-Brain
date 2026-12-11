@@ -22,7 +22,9 @@ from cedh_brain.cards.store import CardData
 from cedh_brain.deckstats.composition import CARD_TYPES, OVERFLOW_FROM, Composition, Tally
 from cedh_brain.field.field import CommanderField, FieldEntry
 
-MIDDLE_HALF_RULE = "middle half: 25th to 75th percentile of the decks, linear interpolation between the two nearest decks"
+MIDDLE_HALF_RULE = (
+    "middle half: 25th to 75th percentile of the decks, linear interpolation between the two nearest decks"
+)
 GetMany = Callable[[Iterable[str]], Mapping[str, CardData | None]]
 
 
@@ -94,11 +96,14 @@ def _curve_label(value: int) -> str:
 
 
 def _rows(compositions: list[Composition], deck: Composition) -> tuple[Spread, ...]:
-    rows = [_spread(name, [c.types.get(name, 0) for c in compositions], deck.types.get(name, 0)) for name in CARD_TYPES]
+    rows = [
+        _spread(name, [c.types.get(name, 0) for c in compositions], deck.types.get(name, 0)) for name in CARD_TYPES
+    ]
     rows.append(_spread("Lands", [c.lands for c in compositions], deck.lands))
     rows.append(_spread("Nonlands", [c.nonlands for c in compositions], deck.nonlands))
     for value in range(OVERFLOW_FROM + 1):
-        rows.append(_spread(_curve_label(value), [c.curve.get(value, 0) for c in compositions], deck.curve.get(value, 0)))
+        values = [c.curve.get(value, 0) for c in compositions]
+        rows.append(_spread(_curve_label(value), values, deck.curve.get(value, 0)))
     averages = [c.average_mana_value for c in compositions if c.average_mana_value is not None]
     rows.append(_spread("Nonland mana value", averages, deck.average_mana_value))
     return tuple(rows)

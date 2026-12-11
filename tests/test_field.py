@@ -3,7 +3,15 @@ from pathlib import Path
 
 import pytest
 
-from cedh_brain.field.field import BASIC_LANDS, CommanderField, FieldEntry, build_field, cluster_key, entry_of_standing, normalise_cards
+from cedh_brain.field.field import (
+    BASIC_LANDS,
+    CommanderField,
+    FieldEntry,
+    build_field,
+    cluster_key,
+    entry_of_standing,
+    normalise_cards,
+)
 from cedh_brain.snapshot import DECK_SIZE, Snapshot, Standing, Tournament, front_face
 
 KINNAN = "Kinnan, Bonder Prodigy"

@@ -1,4 +1,4 @@
-"""The deck's composition against the field: a field deck's counts, the field's means and middle halves, the position."""
+"""The deck's composition against the field: its counts, the field's middle halves, and where the deck sits."""
 from __future__ import annotations
 
 import pytest
@@ -82,6 +82,8 @@ def test_field_means_and_middle_halves_are_exact_on_known_decks():
     assert (rows["Mana value 0"].mean, rows["Mana value 1"].mean) == (0, 1)
     assert (rows["Mana value 2"].mean, rows["Mana value 2"].lower, rows["Mana value 2"].upper) == (3, 2, 4)
     assert rows["Mana value 7+"].mean == 0
+    assert (rows["Sorcery"].mean, rows["Sorcery"].lower, rows["Sorcery"].upper, rows["Sorcery"].deck) == (0, 0, 0, 0)
+    assert (rows["Mana value 4"].mean, rows["Mana value 4"].deck, rows["Mana value 4"].position) == (0, 0, "inside")
     assert rows["Nonland mana value"].mean == pytest.approx(1.71)
     assert rows["Nonland mana value"].lower == pytest.approx(5 / 3)
     assert rows["Nonland mana value"].upper == pytest.approx(1.8)
@@ -111,6 +113,12 @@ def test_a_deck_is_above_inside_or_below_the_middle_half(lands, position):
     assert (lands_row.lower, lands_row.upper) == (35, 37)
     assert lands_row.deck == lands
     assert lands_row.position == position
+
+
+def test_a_field_without_nonlands_gives_the_nonland_mana_value_no_spread():
+    field = field_of(field_entry("t0", [], 36), field_entry("t1", [], 38))
+    row = rows_by_label(field_composition(field, composition(resolved_deck()), library_of()))["Nonland mana value"]
+    assert (row.decks, row.mean, row.lower, row.upper, row.position) == (0, None, None, None, None)
 
 
 def test_a_deck_with_an_unknown_card_is_left_out_and_the_card_is_named():
@@ -193,7 +201,8 @@ def test_a_field_deck_numbers_equal_composition_of_the_same_list():
             ("Snow-Covered Island", None, 2),
         ),
     )
-    entry = entry_of_standing(Tournament("t1", "t1", 0, 0, (standing,), frozenset(), False), standing, frozenset({KINNAN}))
+    tournament = Tournament("t1", "t1", 0, 0, (standing,), frozenset(), False)
+    entry = entry_of_standing(tournament, standing, frozenset({KINNAN}))
     snow_island = card("Snow-Covered Island", type_line="Basic Snow Land — Island")
     cards = {
         SOL_RING: card(SOL_RING, mana_cost="{1}", type_line="Artifact"),
