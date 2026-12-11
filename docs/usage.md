@@ -38,11 +38,18 @@ until you choose *Save as my deck*. Your saved decks are listed below, and a loo
 
 **One deck.** The bar at the top says what every number is based on: the commander, the deck and its version, the
 snapshot (tournaments, dates, when it was saved), the window and size filters, and a warning when the field is small.
-The window and size boxes change the bar and the numbers together. Below it: the cards by type with each card's play
-rate, rating word and win difference; legality warnings (warned, never blocked); card ratings; four insight groups;
-combos in the deck and one or two cards away; the deck against its field (the middle half of the field's decks marked on
-each bar and on the mana curve); mana and opening hands; and associations. Click a card for its Oracle text, its rating
-line with sample sizes, and its use in the field. Every chart has the same numbers as a table beneath it.
+The dashboard at the top of the page shows the commander's card image (a styled placeholder with a link to Scryfall
+when the image is missing), the commander name with its colour icons, and eight figures in two rows — Decklist stats
+(Deck Rating, Win Rate Δ, Conv. Δ, Cards Analyzed) and Commander stats (Meta Share, Cmdr Win Rate, Conv. Score, Total
+Games) — with the window and size selectors underneath, which change the dashboard and every other number together.
+Below it: cards by type with each card's play rate, rating word and win difference (long groups are shown twelve at a
+time first); the best tournament decklists of the commander, each of which can be opened read-only or taken into the
+compare screen; legality warnings (warned, never blocked); card ratings; four insight groups; the known combos (in the
+deck, one and two cards away, eight to a page, each card shown as a small picture you can click for its Oracle text and
+rules in a side panel); the deck against its field (the middle half of the field's decks marked on each bar and on the
+mana curve); mana and opening hands; and associations. Click any card for its image, Oracle text, rating line with
+sample sizes, and use in the field. Every chart has the same numbers as a table beneath it. Press 1–4 to switch
+screens and ? for the list of shortcuts.
 
 **Edit** (saved decks only). Search a card (names already known on this computer, ordered by how many decks of this
 commander play them), add, remove, swap, change copies, or move a card to another board. Legality warnings update with
@@ -60,8 +67,9 @@ trend by 30-day slice, the best results, and other commanders that play the pack
 **Threats.** One to four commanders of a pod, a tab for each: what their decks can win with, the combos they play, and
 combos shared by more than one commander.
 
-**Compare.** Two decks side by side. The second can be a saved deck or a pasted list, and is read-only; *Make an editable
-copy* saves it as your own deck.
+**Compare.** Two decks side by side. Either one can be a saved deck, a link, or a list pasted as text; an unsaved deck
+shows as a read-only preview with no edit controls, and *Make an editable copy* (*Save as my deck*) saves it as your own
+deck. The first slot is not limited to saved decks.
 
 ## Where the numbers come from, and what the labels mean
 
@@ -77,6 +85,12 @@ A difference between two groups is shown only when each side has enough players.
 
 **n/a (reason)** means the number is unknown, and the reason is written out: no decks in the field, too few games, a card
 the card data does not know, or a site that did not answer. It never means zero.
+
+## Themes, screens and shortcuts
+
+The page follows the system's light or dark preference until you choose one with the moon/sun toggle in the top bar;
+your choice is remembered. The layout works from a phone width upwards; long tables scroll inside their sections. The
+top bar is on every screen with the deck context and the data behind the numbers.
 
 ## The same data from the command line
 
