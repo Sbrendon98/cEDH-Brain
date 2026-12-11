@@ -1,8 +1,8 @@
 """Edits to a saved deck, and the local card search behind the add-a-card box.
 
 Every edit returns the new deck with the legality warnings for it. A draft is never blocked: an edit that breaks a rule
-is applied and labelled. A name is held once per deck, on one board, except where the owner has put it on several
-boards; set_quantity and move_to_board need a single entry and refuse otherwise.
+is applied and labelled. A name may be held on several boards; set_quantity and move_to_board need a single entry and
+refuse otherwise. add_card adds to the copy already on the board named, or starts one there.
 """
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Iterable, Mapping
 
 from cedh_brain.cards.store import CardData, CardStore
 from cedh_brain.deck import CardEntry, Deck
-from cedh_brain.legality import LegalityWarning, allowed_copies, legality_warnings
+from cedh_brain.legality import LegalityWarning, legality_warnings
 from cedh_brain.snapshot import front_face
 
 MAIN = "main"
@@ -52,6 +52,11 @@ def local_candidates(deck: Deck, field_play_rates: Mapping[str, float], cached_n
     return {name: field_play_rates.get(name) for name in dict.fromkeys([*deck_names, *cached_names, *field_play_rates])}
 
 
+def search_candidates(deck: Deck, store: CardStore, field_play_rates: Mapping[str, float]) -> dict[str, float | None]:
+    """local_candidates with the cards cached on disk as the card source; no network."""
+    return local_candidates(deck, field_play_rates, store.known_names())
+
+
 def suggest_names(query: str, candidates: Mapping[str, float | None], limit: int = SEARCH_LIMIT) -> tuple[NameHit, ...]:
     """Prefix matches, then substring matches; within each, the higher play rate first, then the name."""
     needle = query.strip().casefold()
@@ -77,7 +82,7 @@ def _by_play_rate(matches: list[tuple[str, float | None]]) -> list[tuple[str, fl
 
 
 def add_card(deck: Deck, store: CardStore, name: str, *, board: str = MAIN, quantity: int = 1) -> EditResult:
-    return _result(store, _added(deck, store, name, board, quantity))
+    return _result(store, _added(deck, name, board, quantity))
 
 
 def remove_card(deck: Deck, store: CardStore, name: str) -> EditResult:
@@ -87,7 +92,7 @@ def remove_card(deck: Deck, store: CardStore, name: str) -> EditResult:
 def swap(deck: Deck, store: CardStore, out: str, incoming: str) -> EditResult:
     """Remove the card taken out, then add the incoming card on the same board with the same quantity."""
     (board, _), entry = _single(deck, out)
-    return _result(store, _added(_removed(deck, out), store, incoming, board, entry.quantity))
+    return _result(store, _added(_removed(deck, out), incoming, board, entry.quantity))
 
 
 def set_quantity(deck: Deck, store: CardStore, name: str, quantity: int) -> EditResult:
@@ -116,7 +121,10 @@ def _key(name: str) -> str:
 
 
 def _boards(deck: Deck) -> dict[str, tuple[CardEntry, ...]]:
-    """A fresh mapping of every board to its entries, commanders included."""
+    """A fresh mapping of every board to its entries, commanders included. A board may not take a deck list's name."""
+    for reserved in (MAIN, COMMANDER):
+        if reserved in deck.extra_boards:
+            raise DeckEditError(f"A board cannot be named {reserved}; that name belongs to the deck's own list.")
     return {COMMANDER: deck.commanders, MAIN: deck.cards, **deck.extra_boards}
 
 
@@ -167,26 +175,18 @@ def _check_board(board: str) -> None:
         raise DeckEditError("Commanders are set on the deck, not added to a board; name a board other than commander.")
 
 
-def _added(deck: Deck, store: CardStore, name: str, board: str, quantity: int) -> Deck:
+def _added(deck: Deck, name: str, board: str, quantity: int) -> Deck:
+    """Adds to the copy of the card already on the board named, or starts one there; a draft is never refused."""
     _check_quantity(quantity)
     _check_board(board)
-    found = _locations(deck, name)
-    if found:
-        return _more_copies(deck, store, name, found, board, quantity)
     boards = _boards(deck)
-    boards[board] = boards.get(board, ()) + (CardEntry(name, quantity, board),)
+    held = [index for index, entry in enumerate(boards.get(board, ())) if _key(entry.name) == _key(name)]
+    if held:
+        entry = boards[board][held[0]]
+        boards = _replaced(boards, (board, held[0]), replace(entry, quantity=entry.quantity + quantity))
+    else:
+        boards[board] = boards.get(board, ()) + (CardEntry(name, quantity, board),)
     return _rebuilt(deck, boards)
-
-
-def _more_copies(deck: Deck, store: CardStore, name: str, found: list[Location], board: str, quantity: int) -> Deck:
-    """A card already held is only added to when it allows any number of copies, and sits on the board named."""
-    card = exact_card(name, store)
-    if card is None or allowed_copies(card) is not None or len(found) != 1 or found[0][0] != board:
-        raise DeckEditError(f"{name} is already in the deck; set its quantity instead.")
-    location = found[0]
-    boards = _boards(deck)
-    entry = boards[board][location[1]]
-    return _rebuilt(deck, _replaced(boards, location, replace(entry, quantity=entry.quantity + quantity)))
 
 
 def _removed(deck: Deck, name: str) -> Deck:

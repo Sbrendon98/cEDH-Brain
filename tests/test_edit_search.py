@@ -1,6 +1,6 @@
 from cedh_brain.cards.store import CardStore
 from cedh_brain.deck import CardEntry, Deck
-from cedh_brain.edit import NameHit, exact_card, local_candidates, suggest_names
+from cedh_brain.edit import NameHit, exact_card, local_candidates, search_candidates, suggest_names
 from tests.scryfall_fakes import CollectionFetcher, scryfall_card
 
 
@@ -88,3 +88,43 @@ def test_an_exact_lookup_of_an_unknown_name_is_none(tmp_path):
     fetch = CollectionFetcher([scryfall_card("Sol Ring")])
     store = CardStore(tmp_path, fetch=fetch, wait=lambda seconds: None, notify=lambda message: None)
     assert exact_card("Made Up Card", store) is None
+
+
+def test_the_names_cached_on_disk_are_the_front_faces_of_the_usable_cards(tmp_path):
+    fetch = CollectionFetcher([scryfall_card("Sol Ring"), scryfall_card("Fire // Ice")])
+    store = CardStore(tmp_path, fetch=fetch, wait=lambda seconds: None, notify=lambda message: None)
+    store.get_many(["Sol Ring", "Fire // Ice", "Made Up Card"])
+    (tmp_path / "damaged.json").write_text("{not json")
+    assert CardStore(tmp_path).known_names() == ["Fire", "Sol Ring"]
+
+
+def test_no_names_are_cached_before_a_card_is_fetched(tmp_path):
+    assert CardStore(tmp_path / "never-made").known_names() == []
+
+
+def test_the_add_a_card_box_suggests_the_cards_cached_locally_without_fetching_again(tmp_path):
+    fetch = CollectionFetcher([scryfall_card("Sol Ring")])
+    store = CardStore(tmp_path, fetch=fetch, wait=lambda seconds: None, notify=lambda message: None)
+    store.get_many(["Sol Ring"])
+    deck = Deck(
+        commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander"),),
+        cards=(CardEntry("Forest", 99, "main"),),
+        extra_boards={},
+    )
+    candidates = search_candidates(deck, CardStore(tmp_path, fetch=fetch), {"Mana Crypt": 0.4})
+    assert candidates == {"Kinnan, Bonder Prodigy": None, "Forest": None, "Sol Ring": None, "Mana Crypt": 0.4}
+    assert len(fetch.calls) == 1
+
+
+def test_a_fetched_card_keeps_its_oracle_text(tmp_path):
+    fetch = CollectionFetcher([scryfall_card("Sol Ring")])
+    store = CardStore(tmp_path, fetch=fetch, wait=lambda seconds: None, notify=lambda message: None)
+    assert exact_card("Sol Ring", store).oracle_text == "{T}: Add {C}{C}."
+
+
+def test_the_cache_directory_and_its_parents_are_created_on_the_first_save(tmp_path):
+    cache = tmp_path / "cards" / "cache"
+    fetch = CollectionFetcher([scryfall_card("Sol Ring")])
+    store = CardStore(cache, fetch=fetch, wait=lambda seconds: None, notify=lambda message: None)
+    store.get_many(["Sol Ring"])
+    assert CardStore(cache).known_names() == ["Sol Ring"]

@@ -44,11 +44,8 @@ CATALOGUE = {
 class Store:
     def __init__(self, cards=CATALOGUE):
         self.cards = cards
-        self.requests = []
 
     def get_many(self, names):
-        names = list(names)
-        self.requests.append(names)
         return {name: self.cards.get(name) for name in names}
 
 
@@ -93,14 +90,16 @@ def test_a_101_card_deck_is_applied_and_warned():
     assert result.legal is False
 
 
-def test_adding_a_card_the_deck_already_holds_is_refused_by_name():
-    with pytest.raises(DeckEditError, match="Llanowar Elves"):
-        add_card(make(("Llanowar Elves", 1), ("Forest", 98)), STORE, "Llanowar Elves")
+def test_adding_a_card_the_deck_already_holds_adds_a_copy_and_warns():
+    result = add_card(make(("Llanowar Elves", 1), ("Forest", 97)), STORE, "Llanowar Elves")
+    assert result.deck.cards[0] == CardEntry("Llanowar Elves", 2, "main")
+    assert kinds(result.warnings) == ["copies"]
 
 
-def test_adding_a_held_card_by_its_front_face_is_refused():
-    with pytest.raises(DeckEditError, match="Fire"):
-        add_card(make(("Fire // Ice", 1), ("Forest", 98)), STORE, "Fire")
+def test_adding_a_held_card_by_its_front_face_adds_a_copy_under_the_held_name():
+    result = add_card(make(("Fire // Ice", 1), ("Forest", 97)), STORE, "Fire")
+    assert result.deck.cards[0] == CardEntry("Fire // Ice", 2, "main")
+    assert kinds(result.warnings) == ["copies"]
 
 
 def test_removing_a_split_card_by_its_front_face_takes_it_out():
@@ -120,10 +119,12 @@ def test_adding_a_card_that_allows_any_number_adds_to_its_quantity():
     assert "copies" not in kinds(result.warnings)
 
 
-def test_adding_a_many_copy_card_held_on_another_board_is_refused():
+def test_adding_a_many_copy_card_held_on_another_board_lands_on_the_board_named():
     deck = make(("Forest", 98), extra={"sideboard": (CardEntry("Relentless Rats", 1, "sideboard"),)})
-    with pytest.raises(DeckEditError, match="Relentless Rats"):
-        add_card(deck, STORE, "Relentless Rats")
+    result = add_card(deck, STORE, "Relentless Rats")
+    assert result.deck.cards[-1] == CardEntry("Relentless Rats", 1, "main")
+    assert result.deck.extra_boards == {"sideboard": (CardEntry("Relentless Rats", 1, "sideboard"),)}
+    assert kinds(result.warnings) == ["color_identity"]
 
 
 def test_adding_a_card_outside_the_store_is_applied_and_warned_unknown():
@@ -218,3 +219,24 @@ def test_an_edit_leaves_the_original_deck_as_it_was():
     deck = make(("Forest", 99))
     add_card(deck, STORE, "Sol Ring")
     assert deck == make(("Forest", 99))
+
+
+def test_an_ordinary_card_held_on_another_board_is_copied_onto_the_board_named():
+    deck = make(("Forest", 98), extra={"sideboard": (CardEntry("Llanowar Elves", 1, "sideboard"),)})
+    result = add_card(deck, STORE, "Llanowar Elves")
+    assert result.deck.cards[-1] == CardEntry("Llanowar Elves", 1, "main")
+    assert result.deck.extra_boards == {"sideboard": (CardEntry("Llanowar Elves", 1, "sideboard"),)}
+    assert result.warnings == ()
+
+
+@pytest.mark.parametrize("reserved", ["main", "commander"])
+def test_an_extra_board_cannot_take_the_name_of_a_deck_list(reserved):
+    deck = make(("Forest", 98), extra={reserved: (CardEntry("Sol Ring", 1, reserved),)})
+    with pytest.raises(DeckEditError, match=reserved):
+        add_card(deck, STORE, "Llanowar Elves")
+
+
+def test_moving_the_only_card_off_the_main_board_leaves_it_empty():
+    result = move_to_board(make(("Sol Ring", 2)), STORE, "Sol Ring", "sideboard")
+    assert result.deck.cards == ()
+    assert result.deck.extra_boards == {"sideboard": (CardEntry("Sol Ring", 2, "sideboard"),)}
