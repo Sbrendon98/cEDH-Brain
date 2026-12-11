@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Iterator, Mapping
+from typing import Any, Mapping
 
-from cedh_brain.deck import CardEntry, Deck
+from cedh_brain.deck import Deck
 from cedh_brain.store.codec import count_field, text_field
 
 
@@ -39,18 +39,16 @@ class DeckChange:
         )
 
 
-def _entries(deck: Deck) -> Iterator[CardEntry]:
-    yield from deck.commanders
-    yield from deck.cards
-    for entries in deck.extra_boards.values():
-        yield from entries
-
-
-def card_counts(deck: Deck) -> Counter[tuple[str, str]]:
-    """Copies per (board, name) over every board; two decks with equal counts hold the same cards."""
-    counts: Counter[tuple[str, str]] = Counter()
-    for entry in _entries(deck):
-        counts[(entry.board, entry.name)] += entry.quantity
+def card_counts(deck: Deck) -> Counter[tuple[str, str, str]]:
+    """Copies per (section, board, name). The section keeps an extra board named like a main board apart from it."""
+    counts: Counter[tuple[str, str, str]] = Counter()
+    for entry in deck.commanders:
+        counts[("commanders", entry.board, entry.name)] += entry.quantity
+    for entry in deck.cards:
+        counts[("cards", entry.board, entry.name)] += entry.quantity
+    for board, entries in deck.extra_boards.items():
+        for entry in entries:
+            counts[("extra", board, entry.name)] += entry.quantity
     return counts
 
 
@@ -58,6 +56,6 @@ def change_between(before: Deck, after: Deck) -> DeckChange:
     old = card_counts(before)
     new = card_counts(after)
     keys = sorted(set(old) | set(new))
-    added = tuple(CardChange(name, board, new[(board, name)] - old[(board, name)]) for board, name in keys if new[(board, name)] > old[(board, name)])
-    removed = tuple(CardChange(name, board, old[(board, name)] - new[(board, name)]) for board, name in keys if old[(board, name)] > new[(board, name)])
+    added = tuple(CardChange(key[2], key[1], new[key] - old[key]) for key in keys if new[key] > old[key])
+    removed = tuple(CardChange(key[2], key[1], old[key] - new[key]) for key in keys if old[key] > new[key])
     return DeckChange(added=added, removed=removed)

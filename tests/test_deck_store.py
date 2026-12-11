@@ -37,9 +37,11 @@ def store(tmp_path):
 
 
 def kinnan() -> Deck:
+    """The Kinnan decklist as a deck built here: no importer, Kinnan as its commander."""
     deck = parse_decklist(KINNAN.read_text())
     commander = CardEntry("Kinnan, Bonder Prodigy", 1, "commander")
-    return dataclasses.replace(deck, commanders=(commander,), cards=tuple(card for card in deck.cards if card.name != commander.name))
+    cards = tuple(card for card in deck.cards if card.name != commander.name)
+    return dataclasses.replace(deck, commanders=(commander,), cards=cards, importer=None)
 
 
 def without(deck: Deck, name: str, *extra: CardEntry) -> Deck:
@@ -382,3 +384,131 @@ def test_a_damaged_index_is_reported_by_name(store):
 def test_the_default_store_lives_under_the_data_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("CEDH_BRAIN_DATA", str(tmp_path))
     assert DeckStore().root == tmp_path / "decks"
+
+
+def test_a_pasted_deck_without_a_link_is_noted_as_pasted_text(store):
+    version = store.create("Pasted", parse_decklist(KINNAN.read_text()))
+    assert store.get(version.deck_id).source == "pasted text"
+
+
+def test_the_caller_can_note_an_imported_copy_as_built_here(store):
+    version = store.create("Copy", parse_decklist(KINNAN.read_text()), source="built here")
+    assert store.get(version.deck_id).source == "built here"
+
+
+@pytest.mark.parametrize(
+    ("damage", "problem"),
+    [
+        (lambda entry: entry.pop("name"), "name is missing or not text"),
+        (lambda entry: entry.update(name=7), "name is missing or not text"),
+        (lambda entry: entry.pop("created_at"), "created_at is missing or not text"),
+    ],
+)
+def test_a_hand_edited_index_entry_is_skipped_by_listings_and_named(store, damage, problem):
+    damaged = store.create("Kinnan", kinnan())
+    other = store.create("Other", kinnan())
+    index_path = store.root / "index.json"
+    index = json.loads(index_path.read_text())
+    damage(index["decks"][damaged.deck_id])
+    index_path.write_text(json.dumps(index))
+
+    assert [listing.id for listing in store.list_decks()] == [other.deck_id]
+    assert store.damaged_entries() == (f"index.json: entry {damaged.deck_id!r}: {problem}",)
+    with pytest.raises(DeckStoreError, match=problem):
+        store.get(damaged.deck_id)
+
+
+def test_a_damaged_index_entry_is_kept_when_another_deck_is_saved(store):
+    damaged = store.create("Kinnan", kinnan())
+    index_path = store.root / "index.json"
+    index = json.loads(index_path.read_text())
+    del index["decks"][damaged.deck_id]["name"]
+    index_path.write_text(json.dumps(index))
+
+    store.create("Another", kinnan())
+    assert damaged.deck_id in json.loads(index_path.read_text())["decks"]
+
+
+def test_a_damaged_index_entry_can_still_be_deleted(store):
+    damaged = store.create("Kinnan", kinnan())
+    index_path = store.root / "index.json"
+    index = json.loads(index_path.read_text())
+    del index["decks"][damaged.deck_id]["name"]
+    index_path.write_text(json.dumps(index))
+
+    store.delete(damaged.deck_id, confirm_id=damaged.deck_id)
+    assert json.loads(index_path.read_text())["decks"] == {}
+
+
+def test_a_version_records_legality_when_the_caller_gives_it(store):
+    version = store.create("Kinnan", kinnan(), legal=True)
+    assert version.legal is True
+    saved = store.save_version(version.deck_id, kinnan(), note="same deck", base_version=1, legal=False)
+    assert store.load(version.deck_id).legal is False
+    assert saved.to_dict()["legal"] is False
+
+
+def test_legality_is_unknown_unless_the_caller_gives_it(store):
+    version = store.create("Pasted", parse_decklist(KINNAN.read_text()))
+    assert version.legal is None
+    assert store.load(version.deck_id).legal is None
+    assert version.to_dict()["legal"] is None
+
+
+def test_a_revert_records_unknown_legality_unless_given(store):
+    version = store.create("Kinnan", kinnan(), legal=True)
+    store.save_version(version.deck_id, without(kinnan(), "Birds of Paradise"), note="cut", base_version=1, legal=True)
+    reverted = store.revert(version.deck_id, 1, base_version=2)
+    assert reverted.legal is None
+    assert store.revert(version.deck_id, 2, base_version=3, legal=False).legal is False
+
+
+def test_a_version_file_from_before_legality_was_recorded_loads_as_unknown(store):
+    version = store.create("Kinnan", kinnan(), legal=True)
+    path = store.root / version.deck_id / "v0001.json"
+    payload = json.loads(path.read_text())
+    del payload["legal"]
+    path.write_text(json.dumps(payload))
+    assert store.load(version.deck_id).legal is None
+
+
+def test_a_legality_value_that_is_not_true_false_or_unknown_is_damaged(store):
+    version = store.create("Kinnan", kinnan(), legal=True)
+    path = store.root / version.deck_id / "v0001.json"
+    payload = json.loads(path.read_text())
+    payload["legal"] = "yes"
+    path.write_text(json.dumps(payload))
+    with pytest.raises(DamagedVersion, match="v0001.json"):
+        store.load(version.deck_id)
+
+
+def test_moving_a_card_from_an_extra_board_named_main_into_the_main_board_is_reported(store):
+    before = Deck(commanders=(), cards=(), extra_boards={"main": (CardEntry("Mana Crypt", 1, "main"),)})
+    after = Deck(commanders=(), cards=(CardEntry("Mana Crypt", 1, "main"),))
+    assert change_between(before, after) == DeckChange(
+        added=(CardChange("Mana Crypt", "main", 1),),
+        removed=(CardChange("Mana Crypt", "main", 1),),
+    )
+
+
+def test_moving_a_commander_into_an_extra_board_named_commander_is_reported(store):
+    before = Deck(commanders=(CardEntry("Kinnan, Bonder Prodigy", 1, "commander"),), cards=())
+    after = Deck(commanders=(), cards=(), extra_boards={"commander": (CardEntry("Kinnan, Bonder Prodigy", 1, "commander"),)})
+    assert change_between(before, after) == DeckChange(
+        added=(CardChange("Kinnan, Bonder Prodigy", "commander", 1),),
+        removed=(CardChange("Kinnan, Bonder Prodigy", "commander", 1),),
+    )
+
+
+def test_an_index_entry_that_is_not_an_object_is_skipped_and_named(store):
+    damaged = store.create("Kinnan", kinnan())
+    other = store.create("Other", kinnan())
+    index_path = store.root / "index.json"
+    index = json.loads(index_path.read_text())
+    index["decks"][damaged.deck_id] = "oops"
+    index_path.write_text(json.dumps(index))
+
+    assert [listing.id for listing in store.list_decks()] == [other.deck_id]
+    assert store.damaged_entries() == (f"index.json: entry {damaged.deck_id!r}: entry is not an object",)
+    with pytest.raises(DeckStoreError, match="entry is not an object"):
+        store.load(damaged.deck_id)

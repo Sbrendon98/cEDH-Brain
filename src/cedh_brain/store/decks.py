@@ -27,6 +27,7 @@ from cedh_brain.store.codec import deck_from_dict, deck_to_dict
 
 SCHEMA = 1
 BUILT_HERE = "built here"
+PASTED_TEXT = "pasted text"
 NO_COMMANDER = "no commander"
 NO_READABLE_VERSION = "n/a (no readable version)"
 INDEX = "index.json"
@@ -75,9 +76,10 @@ class DeckVersion:
     note: str
     change: DeckChange
     deck: Deck
+    legal: bool | None = None
 
     def summary(self) -> dict[str, Any]:
-        return {"number": self.number, "created_at": self.created_at, "note": self.note, "change": self.change.to_dict()}
+        return {"number": self.number, "created_at": self.created_at, "note": self.note, "legal": self.legal, "change": self.change.to_dict()}
 
     def to_dict(self) -> dict[str, Any]:
         return {**self.summary(), "deck_id": self.deck_id, "deck": deck_to_dict(self.deck)}
@@ -143,8 +145,23 @@ def _commander_label(deck: Deck) -> str:
     return commander_label(entry.name for entry in deck.commanders) if deck.commanders else NO_COMMANDER
 
 
+def _entry_problem(entry: Any) -> str | None:
+    if not isinstance(entry, dict):
+        return "entry is not an object"
+    for key in ("name", "source", "created_at"):
+        if not isinstance(entry.get(key), str):
+            return f"{key} is missing or not text"
+    return None
+
+
 def _version_file(number: int) -> str:
     return f"v{number:04d}.json"
+
+
+def _legal(value: Any) -> bool | None:
+    if value is not None and not isinstance(value, bool):
+        raise ValueError("legal must be true, false or unknown")
+    return value
 
 
 def version_from_dict(data: Mapping[str, Any]) -> DeckVersion:
@@ -157,6 +174,7 @@ def version_from_dict(data: Mapping[str, Any]) -> DeckVersion:
         note=data["note"],
         change=DeckChange.from_dict(data["change"]),
         deck=deck_from_dict(data["deck"]),
+        legal=_legal(data.get("legal")),
     )
 
 
@@ -189,7 +207,7 @@ class DeckStore:
 
     # --- saved decks -------------------------------------------------------------------------
 
-    def create(self, name: str, deck: Deck, *, source: str | None = None) -> DeckVersion:
+    def create(self, name: str, deck: Deck, *, source: str | None = None, legal: bool | None = None) -> DeckVersion:
         """Save ``deck`` as a new deck at version 1. An imported deck becomes an editable copy this way."""
         name = _clean(name, "a deck needs a name")
         with self._index_lock():
@@ -198,11 +216,11 @@ class DeckStore:
             (self.root / deck_id).mkdir()
             index["decks"][deck_id] = {
                 "name": name,
-                "source": source or deck.source_url or BUILT_HERE,
+                "source": source or deck.source_url or (PASTED_TEXT if deck.importer else BUILT_HERE),
                 "created_at": self._clock(),
             }
             index["next_id"] = next_id
-            version = DeckVersion(deck_id, 1, self._clock(), "created", DeckChange(), deck)
+            version = DeckVersion(deck_id, 1, self._clock(), "created", DeckChange(), deck, legal=legal)
             self._write_version(version)
             self._write_index(index)
         return version
@@ -223,7 +241,7 @@ class DeckStore:
             raise DeleteNotConfirmed(deck_id)
         with self._index_lock():
             index = self._read_index()
-            self._entry(index, deck_id)
+            self._known(index, deck_id)
             del index["decks"][deck_id]
             self._write_index(index)
         try:
@@ -233,8 +251,17 @@ class DeckStore:
 
     def list_decks(self) -> tuple[DeckListing, ...]:
         index = self._read_index()
-        listings = [self._listing(deck_id, entry) for deck_id, entry in index["decks"].items()]
+        listings = [self._listing(deck_id, entry) for deck_id, entry in index["decks"].items() if _entry_problem(entry) is None]
         return tuple(sorted(listings, key=lambda listing: (listing.updated_at or "", listing.id), reverse=True))
+
+    def damaged_entries(self) -> tuple[str, ...]:
+        """Index entries that listings skip, each named with what is wrong with it."""
+        index = self._read_index()
+        return tuple(
+            f"index.json: entry {deck_id!r}: {problem}"
+            for deck_id, entry in index["decks"].items()
+            if (problem := _entry_problem(entry))
+        )
 
     # --- versions ----------------------------------------------------------------------------
 
@@ -258,7 +285,7 @@ class DeckStore:
                 damaged.append(error.file)
         return DeckHistory(tuple(versions), tuple(damaged))
 
-    def save_version(self, deck_id: str, deck: Deck, *, note: str, base_version: int) -> DeckVersion:
+    def save_version(self, deck_id: str, deck: Deck, *, note: str, base_version: int, legal: bool | None = None) -> DeckVersion:
         """Save ``deck`` as the next version. Refused unless ``base_version`` is still the latest."""
         note = _clean(note, "a version needs a change note")
         numbers = self._numbers(deck_id)
@@ -266,14 +293,16 @@ class DeckStore:
         if base_version != latest:
             raise StaleBaseVersion(deck_id, base_version)
         previous = self.load(deck_id)
-        version = DeckVersion(deck_id, base_version + 1, self._clock(), note, change_between(previous.deck, deck), deck)
+        version = DeckVersion(deck_id, base_version + 1, self._clock(), note, change_between(previous.deck, deck), deck, legal=legal)
         self._write_version(version)
         return version
 
-    def revert(self, deck_id: str, to_version: int, *, base_version: int) -> DeckVersion:
-        """A new version whose deck is the earlier one's; the history itself is never rewritten."""
+    def revert(self, deck_id: str, to_version: int, *, base_version: int, legal: bool | None = None) -> DeckVersion:
+        """A new version whose deck is the earlier one's; the history itself is never rewritten. Legality is unknown unless given."""
         target = self.load(deck_id, to_version)
-        return self.save_version(deck_id, target.deck, note=f"returns to version {to_version}", base_version=base_version)
+        return self.save_version(
+            deck_id, target.deck, note=f"returns to version {to_version}", base_version=base_version, legal=legal
+        )
 
     # --- files -------------------------------------------------------------------------------
 
@@ -305,10 +334,17 @@ class DeckStore:
             counter += 1
         return f"{slug}-{counter}", counter + 1
 
-    def _entry(self, index: Mapping[str, Any], deck_id: str) -> dict[str, Any]:
+    def _known(self, index: Mapping[str, Any], deck_id: str) -> dict[str, Any]:
         if not _ID.match(deck_id) or deck_id not in index["decks"]:
             raise UnknownDeck(deck_id)
         return index["decks"][deck_id]
+
+    def _entry(self, index: Mapping[str, Any], deck_id: str) -> dict[str, Any]:
+        entry = self._known(index, deck_id)
+        problem = _entry_problem(entry)
+        if problem:
+            raise DeckStoreError(f"deck index entry {deck_id!r} is damaged: {problem}")
+        return entry
 
     def _numbers(self, deck_id: str) -> tuple[int, ...]:
         self._entry(self._read_index(), deck_id)
