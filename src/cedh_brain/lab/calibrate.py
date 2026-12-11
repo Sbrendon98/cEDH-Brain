@@ -112,6 +112,11 @@ def _seeds(runs: int, seed: int) -> range:
     return range(seed, seed + runs)
 
 
+def _covers(low: float | None, high: float | None, truth: float) -> bool:
+    """Whether the interval ``[low, high]`` contains ``truth``, endpoints included."""
+    return low is not None and low <= truth <= high
+
+
 def _field(scenario: Scenario, decks: int, seed: int, cards: tuple[PlantedCard, ...]) -> SimulatedField:
     spec = FieldSpec(decks=decks, players=scenario.players, skill_sd=scenario.skill_sd, cards=cards, seed=seed)
     return simulate_field(spec)
@@ -168,7 +173,7 @@ def _coverage_row(scenario: Scenario, runs: int, seed: int, decks: int) -> tuple
             if interval.low is None or truth is None:
                 continue
             scored += 1
-            covered += int(interval.low <= truth <= interval.high)
+            covered += int(_covers(interval.low, interval.high, truth))
             widths.append(100 * (interval.high - interval.low))
     width = mean(widths) if widths else None
     return (
@@ -185,7 +190,7 @@ def _coverage_row(scenario: Scenario, runs: int, seed: int, decks: int) -> tuple
 
 
 def coverage_table(
-    *, runs: int, seed: int = 1, decks: int = DECKS, scenarios: tuple[Scenario, ...] = SCENARIOS
+    *, runs: int, seed: int, decks: int = DECKS, scenarios: tuple[Scenario, ...] = SCENARIOS
 ) -> Table:
     rows = _by_scenario(lambda scenario: _coverage_row(scenario, runs, seed, decks), scenarios)
     return Table(
@@ -217,16 +222,19 @@ def _bin_label(index: int) -> str:
 
 
 def _shrink_records(runs: int, seed: int, decks: int) -> list[tuple[int, float, float, float]]:
-    """(bin, latent truth, raw difference, shrunk difference) of every rated card of every run."""
+    """(bin, latent truth, raw difference, shrunk difference) of every rated card of every run.
+
+    Every card of the shrinkage population has 30 or more decks with it, so its bin and win delta always exist; a
+    latent difference of None (a card in every deck or none) would poison the means, so it surfaces as a TypeError.
+    """
     records = []
     for s in _seeds(runs, seed):
         sim = _field(STRONG_CLUSTERING, decks, s, SHRINK_CARDS)
         for name, stat in card_stats(sim.field).items():
-            truth = sim.truth[name].latent_difference
             index = _bin(stat.decks_with)
-            if stat.win_delta is None or truth is None or index is None:
+            if index is None:
                 continue
-            records.append((index, truth, stat.win_delta.raw, stat.win_delta.shrunk))
+            records.append((index, sim.truth[name].latent_difference, stat.win_delta.raw, stat.win_delta.shrunk))
     return records
 
 
@@ -234,7 +242,19 @@ def _root_mean_square(errors: list[float]) -> float | None:
     return math.sqrt(mean(e * e for e in errors)) * 100 if errors else None
 
 
-def shrinkage_tables(*, runs: int, seed: int = 1, decks: int = DECKS) -> tuple[Table, Table]:
+def _closer(raw: float | None, shrunk: float) -> str | None:
+    """Whether the shrunk difference beat the raw one; equal is not closer; None without a raw value."""
+    if raw is None:
+        return None
+    return "yes" if shrunk < raw else "no"
+
+
+def _is_big(latent: float) -> bool:
+    """Whether a latent truth is the big card's effect (at least BIG_EFFECT)."""
+    return latent >= BIG_EFFECT
+
+
+def shrinkage_tables(*, runs: int, seed: int, decks: int = DECKS) -> tuple[Table, Table]:
     records = _shrink_records(runs, seed, decks)
     rmse_rows, bias_rows = [], []
     for index in range(len(SHRINK_BINS)):
@@ -242,9 +262,9 @@ def shrinkage_tables(*, runs: int, seed: int = 1, decks: int = DECKS) -> tuple[T
         raw_errors = [raw - truth for _, truth, raw, _ in rows]
         shrunk_errors = [shrunk - truth for _, truth, _, shrunk in rows]
         raw, shrunk = _root_mean_square(raw_errors), _root_mean_square(shrunk_errors)
-        closer = None if raw is None else "yes" if shrunk < raw else "no"
+        closer = _closer(raw, shrunk)
         rmse_rows.append((_bin_label(index), len(rows), raw, shrunk, closer))
-        big = [record for record in rows if record[1] >= BIG_EFFECT]
+        big = [record for record in rows if _is_big(record[1])]
         if big:
             bias_rows.append(
                 (
@@ -310,7 +330,7 @@ def _pair_row(scenario: Scenario, runs: int, seed: int, decks: int) -> tuple:
 
 
 def false_discovery_tables(
-    *, runs: int, seed: int = 1, decks: int = DECKS, scenarios: tuple[Scenario, ...] = SCENARIOS
+    *, runs: int, seed: int, decks: int = DECKS, scenarios: tuple[Scenario, ...] = SCENARIOS
 ) -> tuple[Table, Table]:
     ratings = Table(
         "false_ratings",
@@ -377,7 +397,7 @@ def _smallest_found(powers: dict[float, float | None]) -> str:
     return f"none up to +{round(POWER_EFFECTS[-1] * 100)} points"
 
 
-def power_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
+def power_table(*, runs: int, seed: int, decks: int = DECKS) -> Table:
     rows = []
     for scenario in POWER_SCENARIOS:
         for size in POWER_SIZES:
@@ -400,7 +420,7 @@ def power_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
     )
 
 
-def population_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
+def population_table(*, runs: int, seed: int, decks: int = DECKS) -> Table:
     """Power with a fixed number of decks with the card, against the number of other cards in the field."""
     runs = min(runs, POPULATION_RUNS)
     rows = []
@@ -435,7 +455,8 @@ def _clustered_difference(field: CommanderField, name: str) -> tuple[float, floa
     shared = field_cards(field)
     positions = [i for i, entry in enumerate(field.entries) if name in entry.cards]
     difference = compare_sums(shared.win_totals, cluster_sums(shared.items.keys, shared.items.win, positions))
-    if difference.delta is None or difference.se is None:
+    # combine_ratios gives both delta and se as None together, so the delta check covers the standard error too
+    if difference.delta is None:
         return None
     return difference.delta, difference.se, difference.with_.clusters
 
@@ -453,14 +474,14 @@ def _side_row(side: int, skill_sd: float, runs: int, seed: int, decks: int) -> t
         )
         sim = simulate_field(spec)
         estimate = _clustered_difference(sim.field, "Holder card")
-        truth = sim.truth["Holder card"].latent_difference
-        if estimate is None or truth is None:
+        if estimate is None:
             continue
+        truth = sim.truth["Holder card"].latent_difference
         delta, se, with_clusters = estimate
         clusters.append(with_clusters)
         low, high = normal_interval(delta, se)
         scored += 1
-        covered += int(low <= truth <= high)
+        covered += int(_covers(low, high, truth))
     return (
         side,
         skill_sd,
@@ -473,7 +494,7 @@ def _side_row(side: int, skill_sd: float, runs: int, seed: int, decks: int) -> t
     )
 
 
-def few_player_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
+def few_player_table(*, runs: int, seed: int, decks: int = DECKS) -> Table:
     rows = [_side_row(side, skill, runs, seed, decks) for skill in FEW_SKILLS for side in FEW_SIDES]
     return Table(
         "few_players",
@@ -502,7 +523,7 @@ def few_player_table(*, runs: int, seed: int = 1, decks: int = DECKS) -> Table:
 # --- everything -------------------------------------------------------------------------------------------------
 
 
-def run_all(*, runs: int = DEFAULT_RUNS, seed: int = 1, quick: bool = False) -> list[Table]:
+def run_all(*, runs: int, seed: int, quick: bool) -> list[Table]:
     if quick:
         runs = min(runs, QUICK_RUNS)
     rmse, bias = shrinkage_tables(runs=runs, seed=seed)
@@ -519,7 +540,7 @@ def run_all(*, runs: int = DEFAULT_RUNS, seed: int = 1, quick: bool = False) -> 
     ]
 
 
-def profile_table(field: CommanderField, *, seed: int = 1) -> Table:
+def profile_table(field: CommanderField, *, seed: int) -> Table:
     """A real field's shape beside the default simulation with the same number of decks."""
     real: FieldProfile = field_profile(field)
     simulated = field_profile(simulate_field(FieldSpec(decks=real.decks, players=REAL_PLAYERS, seed=seed)).field)

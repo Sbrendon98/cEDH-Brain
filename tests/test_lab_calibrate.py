@@ -8,9 +8,17 @@ from pathlib import Path
 import pytest
 
 from cedh_brain.lab.calibrate import (
+    BIG_EFFECT,
     NO_CLUSTERING,
     Scenario,
+    _bin,
+    _closer,
+    _covers,
+    _is_big,
+    _nulls,
+    _smallest_found,
     coverage_table,
+    false_discovery_tables,
     few_player_table,
     population_table,
     power_of,
@@ -108,3 +116,51 @@ def test_render_prints_the_title_and_every_column_name():
     assert table.title in text
     for column in table.columns:
         assert column in text
+
+
+def test_the_null_population_needs_two_cards():
+    assert len(_nulls(2)) == 2
+    with pytest.raises(ValueError):
+        _nulls(1)
+
+
+def test_an_interval_covers_its_endpoints():
+    assert _covers(0.5, 1.0, 0.5) and _covers(0.5, 1.0, 1.0)
+    assert not _covers(0.5, 1.0, 0.4) and not _covers(0.5, 1.0, 1.1)
+    assert not _covers(None, 1.0, 0.5)
+
+
+def test_the_deck_bins_cut_at_their_bounds():
+    assert _bin(29) is None
+    assert _bin(30) == 0 and _bin(99) == 0
+    assert _bin(100) == 1 and _bin(199) == 1
+    assert _bin(200) == 2 and _bin(201) == 2
+
+
+def test_equal_is_not_closer_and_the_big_effect_is_its_bound():
+    assert _closer(2.0, 2.0) == "no"
+    assert _closer(2.0, 1.9) == "yes"
+    assert _closer(None, 1.0) is None
+    assert _is_big(BIG_EFFECT) and not _is_big(BIG_EFFECT - 0.001)
+
+
+def test_the_smallest_found_line_counts_an_exact_eighty_percent():
+    assert _smallest_found({0.01: 0.8, 0.02: None, 0.03: None}) == "+1 points"
+
+
+def test_power_needs_runs_and_defaults_to_seed_one():
+    assert power_of(0.06, 240, runs=0) is None
+    assert power_of(0.06, 240, runs=1) is not None
+    assert power_of(0.06, 240, runs=10, scenario=NO_CLUSTERING) == 0.6  # pinned: the default seed is 1
+
+
+def test_the_false_discovery_rows_are_pinned_for_seed_four():
+    ratings, pairs = false_discovery_tables(runs=3, seed=4, decks=400)
+    rating_row = ratings.rows[5]
+    assert rating_row[0] == "20 players, no skill spread"
+    assert (rating_row[3], rating_row[4]) == (1, 1)  # pinned: seed 4, runs 3
+    assert rating_row[5] == pytest.approx((rating_row[3] + rating_row[4]) / rating_row[2])
+    pair_row = pairs.rows[3]
+    assert pair_row[0] == "10 players"
+    assert pair_row[4] == 1  # pinned: exactly one confirmed pair
+    assert pair_row[6] == pytest.approx(1 / 3)
