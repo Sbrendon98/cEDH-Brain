@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 
@@ -138,3 +139,14 @@ def test_a_window_and_all_time_together_are_refused(tmp_path, capsys):
     with pytest.raises(SystemExit):
         script.main([str(path), "--since-days", "30", "--all-time"])
     assert "not allowed with argument" in capsys.readouterr().err
+
+
+def test_json_carries_the_field_size_the_text_report_prints(tmp_path, capsys):
+    store_snapshot(tmp_path)
+    path = deck_file(tmp_path, TEXT)
+    assert script.main([str(path)]) == 0
+    assert "decks: 289 (exact)" in capsys.readouterr().out
+    assert script.main([str(path), "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert set(data) >= {"field", "ratings", "insights", "associations", "composition", "deck_combos", "credits"}
+    assert data["field"]["decks"] == 289

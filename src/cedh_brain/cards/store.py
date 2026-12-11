@@ -110,6 +110,37 @@ def _cache_path(cache_dir: Path, name: str) -> Path:
     return cache_dir / f"{digest}.json"
 
 
+RULINGS_FOLDER = "rulings"
+
+
+@dataclass(frozen=True)
+class Ruling:
+    """One Scryfall ruling; published_at is None when the saved copy carries no date."""
+
+    source: str | None
+    published_at: str | None
+    comment: str
+
+
+@dataclass(frozen=True)
+class RulingsRecord:
+    rulings: tuple[Ruling, ...]
+    retrieved_at: str
+
+
+def _ruling(item) -> Ruling:
+    if not isinstance(item, dict) or not isinstance(item.get("comment"), str):
+        raise TypeError("a ruling needs a text comment")
+    return Ruling(source=item.get("source"), published_at=item.get("published_at"), comment=item["comment"])
+
+
+def _check_rulings_record(record) -> None:
+    if not isinstance(record, dict) or not isinstance(record.get("rulings"), list):
+        raise TypeError("a rulings record needs a rulings list")
+    for item in record["rulings"]:
+        _ruling(item)
+
+
 class CardDataError(Exception):
     """Card data could not be read: a damaged cache record or a failed Scryfall request."""
 
@@ -229,10 +260,13 @@ class CardStore:
         return record
 
     def _save(self, name: str, record: dict) -> None:
-        path = _cache_path(self.cache_dir, name)
+        self._write(_cache_path(self.cache_dir, name), record)
+
+    @staticmethod
+    def _write(path: Path, record: dict) -> None:
         temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         try:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            path.parent.mkdir(parents=True, exist_ok=True)
             temporary.write_text(json.dumps(record))
             temporary.replace(path)
         except OSError as error:
@@ -307,6 +341,50 @@ class CardStore:
     def retrieved_at(self, name: str) -> str | None:
         record = self._read(name)
         return record["retrieved_at"] if record else None
+
+    def _rulings_path(self, name: str) -> Path:
+        return _cache_path(self.cache_dir / RULINGS_FOLDER, name)
+
+    def _read_rulings(self, name: str) -> dict | None:
+        """The saved rulings record, or None when there is none or it is unusable (a fresh fetch replaces it)."""
+        path = self._rulings_path(name)
+        if not path.exists():
+            return None
+        try:
+            record = json.loads(path.read_text())
+            _check_rulings_record(record)
+            record["retrieved_at"]
+        except _DAMAGED:
+            return None
+        return record
+
+    def _download_rulings(self, name: str) -> dict:
+        card = self._read(name) or self._download(name)
+        if not card["found"]:
+            raise CardDataError(f"{name} is not a Scryfall card, so it has no rulings")
+        uri = card["card"].get("rulings_uri")
+        if not uri:
+            raise CardDataError(f"the card data for {name} has no rulings link")
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        try:
+            payload = json.loads(self._fetch(uri, headers))
+            record = {"name": name, "rulings": payload.get("data")}
+            _check_rulings_record(record)
+        except _DAMAGED as error:
+            raise CardDataError(f"Scryfall request for the rulings of {name} failed: {_detail(error)}") from error
+        record["retrieved_at"] = datetime.now(timezone.utc).isoformat()
+        self._write(self._rulings_path(name), record)
+        return record
+
+    def rulings(self, name: str, refresh: bool = False) -> RulingsRecord:
+        """A card's Scryfall rulings with the time they were saved; read from disk unless refresh is asked."""
+        record = None if refresh else self._read_rulings(name)
+        if record is None:
+            record = self._download_rulings(name)
+        return RulingsRecord(
+            rulings=tuple(_ruling(item) for item in record["rulings"]),
+            retrieved_at=record["retrieved_at"],
+        )
 
     def refresh(self, name: str) -> None:
         _cache_path(self.cache_dir, name).unlink(missing_ok=True)

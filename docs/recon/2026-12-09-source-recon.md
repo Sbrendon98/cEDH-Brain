@@ -360,6 +360,112 @@ Play rates agree within 0.2 points. Win-rate deltas near 0 for the 97% combos ag
 The owner's Archidekt Kinnan deck, `deck_ratings.py`: 38 s with one added cached Spellbook request (23 combos in the deck, 3 one card away). Deck-versus-deck was exercised by tests with fakes only; no live Spellbook run was made for it.
 Gates: crapper worst CC 9, dryer none, every mutant killed on each new or changed file by its implementer.
 
+## Plan 6b lab results
+
+Full calibration run on master, 2026-12-11: `scripts/lab_calibrate.py`, default mode — 300 simulated fields per
+scenario (seeds 1-300), 900 card runs per coverage/ratings scenario, pair-power cells capped at 150 runs; local
+simulation, no network; runtime 3m18s. Every table below is printed by the script and reproducible from it.
+
+### Interval coverage (matching versus the rest, 95% Wilson interval)
+
+| scenario | players | scored | covered | coverage | 95% low | 95% high | mean width (points) |
+|---|---|---|---|---|---|---|---|
+| no clustering | 400 | 900 | 861 | 0.957 | 0.941 | 0.968 | 7.985 |
+| strong clustering | 100 | 900 | 891 | 0.990 | 0.981 | 0.995 | 11.327 |
+| 30 players | 30 | 900 | 895 | 0.994 | 0.987 | 0.998 | 13.720 |
+| 10 players | 10 | 900 | 891 | 0.990 | 0.981 | 0.995 | 17.216 |
+| 5 players | 5 | 900 | 775 | 0.982 | 0.970 | 0.989 | 18.003 |
+| 20 players, no skill spread | 20 | 900 | 820 | 0.911 | 0.891 | 0.928 | 7.550 |
+
+Not scored: 111 of the 5-player card runs (a side under 5 players prints no interval, plan 5). Finding rule: any
+coverage under 90%. None of the six scenarios is under 90%; the closest is 20 players with no skill spread (0.911,
+below the nominal 95% while every clustered-with-skill scenario covers above it).
+
+### Shrinkage: root mean squared error against the truth, by decks with the card
+
+| decks with the card | card runs | RMSE raw (points) | RMSE shrunk (points) | shrunk closer |
+|---|---|---|---|---|
+| 30 to 99 | 816 | 2.471 | 1.343 | yes |
+| 100 to 199 | 1967 | 2.031 | 2.190 | no |
+| 200+ | 817 | 1.883 | 1.161 | yes |
+
+FINDING: at 100-199 decks the shrinkage hurts (RMSE 2.190 vs 2.031 raw). For the one real +6 point card in that bin
+the raw error is +0.029 points and the shrunk error -4.680: with a mostly-null card population the shrinkage pulls a
+real large effect about 4.7 points toward the field mean - it buys stability on the nulls with accuracy on standouts.
+
+### False ratings (zero-effect cards rated Strong or Sub-optimal)
+
+| scenario | players | rated card runs | Strong | Sub-optimal | false share | 95% low | 95% high |
+|---|---|---|---|---|---|---|---|
+| no clustering | 400 | 3300 | 29 | 44 | 0.022 | 0.018 | 0.028 |
+| strong clustering | 100 | 3300 | 10 | 2 | 0.004 | 0.002 | 0.006 |
+| 30 players | 30 | 3300 | 0 | 22 | 0.007 | 0.004 | 0.010 |
+| 10 players | 10 | 3299 | 6 | 2 | 0.002 | 0.001 | 0.005 |
+| 5 players | 5 | 2863 | 10 | 8 | 0.006 | 0.004 | 0.010 |
+| 20 players, no skill spread | 20 | 3300 | 103 | 80 | 0.055 | 0.048 | 0.064 |
+
+Finding rule: any false-discovery rate over 10%. None is; the worst is the 20-player no-skill scenario at 5.5%.
+
+### False associations (zero-effect card pairs through the BH + hold-out family)
+
+| scenario | players | pair tests | confirmed | confirmed per test | runs with a confirmed pair | 95% low | 95% high |
+|---|---|---|---|---|---|---|---|
+| no clustering | 400 | 7301 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+| strong clustering | 100 | 7373 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+| 30 players | 30 | 7226 | 2 | 0.000 | 0.007 | 0.002 | 0.024 |
+| 10 players | 10 | 7281 | 3 | 0.000 | 0.010 | 0.003 | 0.029 |
+| 5 players | 5 | 7383 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+| 20 players, no skill spread | 20 | 7308 | 1 | 0.000 | 0.003 | 0.001 | 0.019 |
+
+Confirmed per test is at most 0.001 and runs with a confirmed pair 0.3% to 1.0% everywhere: no finding.
+
+### Power of the Strong rule (+1, +2 or +3 point card in a field of 11 zero-effect cards)
+
+| scenario | decks with the card | found at +1 | found at +2 | found at +3 |
+|---|---|---|---|---|
+| no clustering (400 players) | 30 | 0.003 | 0.010 | 0.010 |
+| no clustering (400 players) | 60 | 0.007 | 0.013 | 0.040 |
+| no clustering (400 players) | 120 | 0.037 | 0.063 | 0.153 |
+| no clustering (400 players) | 240 | 0.020 | 0.080 | 0.160 |
+| strong clustering (100 players) | 30 | 0.000 | 0.000 | 0.003 |
+| strong clustering (100 players) | 60 | 0.003 | 0.007 | 0.013 |
+| strong clustering (100 players) | 120 | 0.007 | 0.013 | 0.033 |
+| strong clustering (100 players) | 240 | 0.003 | 0.003 | 0.030 |
+
+At 20 decks the power is 0.000 in both scenarios. FINDING: the Strong rule never reaches 80% power - the best cell is
+16.0% (+3 points, 240 decks, no clustering) and 3.0% with strong clustering. Plan 4's Strong rule almost never fires
+for 1-3 point effects.
+
+### Power against the number of other cards in the field (240 decks, cells capped at 150 runs)
+
+| scenario | other cards | found at +3 | found at +6 |
+|---|---|---|---|
+| no clustering | 11 | 0.153 | 0.607 |
+| no clustering | 100 | 0.000 | 0.100 |
+| strong clustering | 11 | 0.020 | 0.213 |
+| strong clustering | 100 | 0.000 | 0.000 |
+
+FINDING: with many mostly-null cards the estimated between-card spread is 0, every card is pulled to the average, and
+a lone standout is never rated Strong: rating power depends on the field's card population, not only on the card's own
+effect.
+
+### Few-player rule (clustered interval without the 5-player minimum, 300 card runs per row)
+
+| players holding the card | skill spread | scored | covered | coverage | 95% low | 95% high |
+|---|---|---|---|---|---|---|
+| 3 | 0.080 | 300 | 293 | 0.977 | 0.953 | 0.989 |
+| 4 | 0.080 | 300 | 296 | 0.987 | 0.966 | 0.995 |
+| 5 | 0.080 | 300 | 299 | 0.997 | 0.981 | 0.999 |
+| 8 | 0.080 | 300 | 300 | 1.000 | 0.987 | 1.000 |
+| 3 | 0.000 | 300 | 267 | 0.890 | 0.850 | 0.921 |
+| 4 | 0.000 | 300 | 275 | 0.917 | 0.880 | 0.943 |
+| 5 | 0.000 | 300 | 274 | 0.913 | 0.876 | 0.940 |
+| 8 | 0.000 | 300 | 282 | 0.940 | 0.907 | 0.962 |
+
+FINDING: with skill spread 0.080 nothing is under 90%, so plan 5's 5-player minimum is conservative there. With no
+skill spread the 3-player coverage is 0.890 - under the 90% finding line - and 4 and 5 players sit near 0.91-0.92:
+the 5-player minimum is justified in the no-spread case.
+
 ## Plan 7 live run (2026-12-11)
 
 `scripts/serve.py` on the real snapshot (`data/topdeck/snapshot.jsonl.gz`, 13,801 tournaments, 2025-12-10 to
@@ -438,5 +544,23 @@ What was exercised, with results:
   passes an absolute test command now. The first background loop's exit codes were unusable (they captured `tail`'s
   exit), so every file was rerun alone with the real exit code captured in its log.
 
-Remaining at the time of this note: plan 6b's own merge (the page will be re-based on master's final chart-data
 package), the whole-suite rerun on master, and the final merge.
+
+## Plan 8 live checks (2026-12-11)
+
+The spec's end-to-end step 6, the same question through the chat route and the page route:
+
+- Deck: the saved deck `artifact-kinnan-3` (the owner's Archidekt Kinnan list, version 4), field window the default
+  180 days, no size filter. Page route: `GET /api/analysis/ratings?deck=artifact-kinnan-3` from
+  `scripts/serve.py --data <project data>` on 127.0.0.1. Chat route: the same deck's card list exported from the
+  page's deck detail (`/version/deck`), piped as pasted text to `scripts/deck_ratings.py --json`.
+- Result: every figure matches exactly — field (3458 decks, 1546 players, 15524 games), the window (2026-06-13 to
+  2026-12-10), all 98 card rating rows, warnings, the four insight groups, associations, composition against the
+  field and deck combos. The page and the chat read the same library objects, so the numbers are the same numbers.
+- Requests made: none to any site for this check. The page route answered from the workspace's analysis cache and the
+  snapshot on disk; the chat route read the same snapshot and the cached card and combo records (`data/cards`,
+  `data/combos`) with no request, because the deck was already analysed in the plan 7 live run.
+
+Note on the saved rulings fixture: its rulings text was copied verbatim from the owner's saved Kinnan card database
+(`kinnan_card_db.md`), not captured from a live Scryfall response; that copy keeps no Scryfall dates or sources, so
+dates print "date not saved". A real captured response would replace it at the next live card check.

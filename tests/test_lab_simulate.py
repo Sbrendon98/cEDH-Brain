@@ -246,3 +246,55 @@ def test_the_seeded_field_is_pinned_where_the_draws_reach():
     entries = sim.field.entries
     second = next(index for index, entry in enumerate(entries) if entry.tid == "sim-t0001")
     assert entries[second].started_at == 1_700_086_400  # pinned: START plus one day for the second tournament
+
+
+def test_zero_players_are_refused_like_zero_decks():
+    with pytest.raises(ValueError, match="decks and players"):
+        simulate_field(FieldSpec(players=0))
+
+
+def test_the_background_rate_bounds_are_inclusive():
+    sim = simulate_field(
+        FieldSpec(decks=1, players=1, player_spread=0.0, background=1, background_rates=(0.0, 1.0), seed=1)
+    )
+    assert len(sim.field) == 1
+
+
+def test_one_game_and_a_top_cut_of_one_are_valid():
+    sim = simulate_field(
+        FieldSpec(decks=1, players=1, player_spread=0.0, games=((1, 1.0),), tournaments=((16, 1),), seed=1)
+    )
+    entry = sim.field.entries[0]
+    assert entry.wins + entry.losses + entry.draws == 1
+    assert entry.top_cut == 1
+
+
+def test_a_players_skill_raises_the_win_chance_when_positive():
+    import itertools
+    import random
+
+    from cedh_brain.lab.simulate import CLAMP, _background_rates, _deck
+
+    spec = _spec(players=10, player_spread=0.0, cards=())
+    games_cum = list(itertools.accumulate(weight for _, weight in spec.games))
+    rates = _background_rates(spec)
+    up = _deck(spec, random.Random(1), 0, 0.20, games_cum, rates)
+    down = _deck(spec, random.Random(1), 0, -0.20, games_cum, rates)
+    assert up.chance - down.chance == pytest.approx(0.4)
+    assert up.chance == pytest.approx(min(max(spec.base_win + 0.20, CLAMP[0]), CLAMP[1]))
+
+
+def test_the_first_tournament_is_numbered_zero():
+    from cedh_brain.lab.simulate import START
+
+    sim = simulate_field(_spec(decks=10))
+    assert sim.field.entries[0].tid == "sim-t0000"
+    assert sim.field.entries[0].started_at == START
+
+
+def test_the_profile_games_count_wins_losses_and_draws_together():
+    now = 1_800_000_000
+    entries = [FieldEntry("t", "p", frozenset(), 3, 1, 1, None, now, 16) for _ in range(20)]
+    entries += [FieldEntry("t", "q", frozenset(), 0, 0, 5, None, now, 16) for _ in range(20)]
+    profile = field_profile(CommanderField(("K",), tuple(entries), 180, (now, now)))
+    assert profile.games_median == 5.0

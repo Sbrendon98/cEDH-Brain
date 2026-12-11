@@ -146,7 +146,7 @@ def _check(spec: FieldSpec) -> None:
 
 def _player_weights(rng: random.Random, spec: FieldSpec) -> list[float]:
     """Cumulative player weights, heaviest player first."""
-    weights = sorted((math.exp(spec.player_spread * rng.gauss(0, 1)) for _ in range(spec.players)), reverse=True)
+    weights = sorted((math.exp(spec.player_spread * rng.gauss()) for _ in range(spec.players)), reverse=True)
     return list(itertools.accumulate(weights))
 
 
