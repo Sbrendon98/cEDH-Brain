@@ -890,3 +890,11 @@ def test_a_card_is_saved_into_a_cache_folder_that_already_exists(cache_dir):
     card = CardStore(cache_dir, fetch).get("Sol Ring")
     assert card.name == "Sol Ring"
     assert len(list(cache_dir.glob("*.json"))) == 1
+
+
+def test_a_card_store_creates_its_cache_folder_on_first_save(tmp_path):
+    deep = tmp_path / "data" / "cards"
+    fetch = SavedResponses([("cards/named", scryfall_card())])
+    card = CardStore(deep, fetch).get("Sol Ring")
+    assert card.name == "Sol Ring"
+    assert len(list(deep.glob("*.json"))) == 1
