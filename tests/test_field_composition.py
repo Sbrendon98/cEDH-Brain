@@ -1,6 +1,8 @@
 """The deck's composition against the field: its counts, the field's middle halves, and where the deck sits."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from cedh_brain.deckstats.composition import composition
@@ -228,3 +230,14 @@ def test_a_field_deck_numbers_equal_composition_of_the_same_list():
     assert from_field.curve == from_list.curve
     assert (from_field.lands, from_field.nonlands) == (from_list.lands, from_list.nonlands)
     assert from_field.average_mana_value == pytest.approx(from_list.average_mana_value)
+
+
+def test_an_owner_deck_with_unresolved_cards_has_no_positions_and_names_them():
+    field, library = five_deck_field()
+    deck = replace(composition(resolved_deck()), missing=("Mystery Card",))
+
+    result = field_composition(field, deck, library)
+
+    assert result.own_missing == ("Mystery Card",)
+    assert result.rows
+    assert all(row.position is None for row in result.rows)

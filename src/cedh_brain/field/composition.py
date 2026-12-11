@@ -15,7 +15,7 @@ A deck's position is "above" the middle half, "inside" it or "below" it: where t
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Iterable, Mapping
 
 from cedh_brain.cards.store import CardData
@@ -45,6 +45,7 @@ class FieldComposition:
     compared: int  # the decks whose every card resolved
     without_list: int  # the field's entries with no decklist
     unresolved: tuple[str, ...]  # the card names of the listed decks that the card data did not answer, sorted
+    own_missing: tuple[str, ...]  # the owner's own cards that did not resolve, sorted; while any, no row has a position
     rows: tuple[Spread, ...]
     reason: str | None  # why nothing was compared; None when a comparison was made
     basis: str = "counted"
@@ -129,10 +130,26 @@ def field_composition(field: CommanderField, deck: Composition, get_many: GetMan
     compositions = [composed for entry in listed if (composed := deck_composition(entry, found)) is not None]
     unresolved = tuple(name for name in names if found.get(name) is None)
     without_list = len(field.entries) - len(listed)
+    own_missing = tuple(sorted(deck.missing))
     if not compositions:
         return FieldComposition(
-            len(field.entries), 0, without_list, unresolved, (), _reason(len(field.entries), without_list, unresolved)
+            decks=len(field.entries),
+            compared=0,
+            without_list=without_list,
+            unresolved=unresolved,
+            own_missing=own_missing,
+            rows=(),
+            reason=_reason(len(field.entries), without_list, unresolved),
         )
+    rows = _rows(compositions, deck)
+    if own_missing:
+        rows = tuple(replace(row, position=None) for row in rows)
     return FieldComposition(
-        len(field.entries), len(compositions), without_list, unresolved, _rows(compositions, deck), None
+        decks=len(field.entries),
+        compared=len(compositions),
+        without_list=without_list,
+        unresolved=unresolved,
+        own_missing=own_missing,
+        rows=rows,
+        reason=None,
     )
