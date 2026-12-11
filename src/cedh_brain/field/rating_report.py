@@ -480,6 +480,27 @@ def _build_dict(build: Build) -> dict:
     }
 
 
+def rating_row_dict(stat: CardStat) -> dict:
+    """One card's rating line as plain data; unknown figures stay None."""
+    return {
+        "name": stat.name,
+        "decks_with": stat.decks_with,
+        "decks_without": stat.decks_without,
+        "play_rate": round_value(stat.play_rate),
+        "games_with": stat.games_with,
+        "games_without": stat.games_without,
+        "win_rate_with": round_value(stat.win_rate_with),
+        "win_rate_without": round_value(stat.win_rate_without),
+        "cut_with": round_value(stat.cut_with),
+        "cut_without": round_value(stat.cut_without),
+        "win_delta": _delta_dict(stat.win_delta),
+        "cut_delta": _delta_dict(stat.cut_delta),
+        "rating": stat.rating,
+        "reasons": list(stat.reasons),
+        "basis": stat.basis,
+    }
+
+
 def _to_dict(report: RatingReport) -> dict:
     field = report.field
     start, end = field.snapshot_span if field.snapshot_span else (None, None)
@@ -509,26 +530,7 @@ def _to_dict(report: RatingReport) -> dict:
         "warnings": [
             {"kind": item.kind, "card": item.card, "detail": item.detail} for item in report.warnings
         ],
-        "ratings": [
-            {
-                "name": stat.name,
-                "decks_with": stat.decks_with,
-                "decks_without": stat.decks_without,
-                "play_rate": round_value(stat.play_rate),
-                "games_with": stat.games_with,
-                "games_without": stat.games_without,
-                "win_rate_with": round_value(stat.win_rate_with),
-                "win_rate_without": round_value(stat.win_rate_without),
-                "cut_with": round_value(stat.cut_with),
-                "cut_without": round_value(stat.cut_without),
-                "win_delta": _delta_dict(stat.win_delta),
-                "cut_delta": _delta_dict(stat.cut_delta),
-                "rating": stat.rating,
-                "reasons": list(stat.reasons),
-                "basis": stat.basis,
-            }
-            for stat in report.stats.values()
-        ],
+        "ratings": [rating_row_dict(stat) for stat in report.stats.values()],
         "insights": {
             "high_performers": [_insight_dict(item) for item in groups.high_performers],
             "hidden_gems": [_insight_dict(item) for item in groups.hidden_gems],
@@ -579,8 +581,30 @@ def rating_report(
     refresh_combos: bool = False,
     min_players: int | None = None,
 ) -> RatingReport:
-    """Load a deck, build its commander's field, and rate its cards; a combo failure does not stop the report."""
-    deck = load_deck(source, fetch)
+    """Load a deck from a link or text and rate it against its field; see ``rating_report_of``."""
+    return rating_report_of(
+        load_deck(source, fetch),
+        snapshot,
+        store,
+        combo_cache,
+        fetch,
+        since_days=since_days,
+        refresh_combos=refresh_combos,
+        min_players=min_players,
+    )
+
+
+def rating_report_of(
+    deck: Deck,
+    snapshot: Snapshot,
+    store: CardStore,
+    combo_cache: Path,
+    fetch=default_fetch,
+    since_days: int | None = 180,
+    refresh_combos: bool = False,
+    min_players: int | None = None,
+) -> RatingReport:
+    """Build a deck's commander field and rate its cards; a combo failure does not stop the report."""
     if not deck.commanders:
         raise _no_commander()
     commanders = commander_names(entry.name for entry in deck.commanders)

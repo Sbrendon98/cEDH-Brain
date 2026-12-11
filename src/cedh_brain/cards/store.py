@@ -151,21 +151,36 @@ class CardStore:
         self._last_request: float | None = None
         self._on_disk: dict[str, dict] = {}
 
-    def _read(self, name: str) -> dict | None:
-        """The saved record, or None when there is none or it is unusable (a fresh fetch replaces it)."""
-        if name in self._on_disk:
-            return self._on_disk[name]
-        path = _cache_path(self.cache_dir, name)
-        if not path.exists():
-            return None
+    @staticmethod
+    def _load(path: Path) -> dict | None:
+        """The record in a cache file, or None when the file is missing or unusable."""
         try:
             record = json.loads(path.read_text())
             _check_record(record)
             record["retrieved_at"]
         except _DAMAGED:
             return None
-        self._on_disk[name] = record
         return record
+
+    def _read(self, name: str) -> dict | None:
+        """The saved record, or None when there is none or it is unusable (a fresh fetch replaces it)."""
+        if name in self._on_disk:
+            return self._on_disk[name]
+        record = self._load(_cache_path(self.cache_dir, name))
+        if record is not None:
+            self._on_disk[name] = record
+        return record
+
+    def known_names(self) -> list[str]:
+        """The front face of every usable card in the cache, read from disk; nothing is fetched."""
+        if not self.cache_dir.is_dir():
+            return []
+        names = set()
+        for path in self.cache_dir.glob("*.json"):
+            record = self._load(path)
+            if record is not None and record["found"]:
+                names.add(front_face(record["card"]["name"]))
+        return sorted(names)
 
     def _paced_fetch(self, url: str, headers: dict[str, str], body: bytes | None = None) -> bytes:
         """One request, no sooner than MIN_SECONDS_BETWEEN_REQUESTS after the previous one."""

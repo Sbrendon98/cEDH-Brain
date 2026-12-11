@@ -8,7 +8,6 @@ survivors with their line numbers, and exits with the tool's own exit code.
 
 from __future__ import annotations
 
-import argparse
 import re
 import subprocess
 import sys
@@ -332,6 +331,41 @@ def _scan_total(mutator: str, path: str, spawn: Callable) -> tuple[int | None, s
     return total, None
 
 
+DEFAULT_MUTATOR = str(main_root(Path(__file__).resolve().parents[1]) / ".tools" / "mutator" / "mutator")
+
+
+# Flags the mutator takes without a value; every other flag consumes the next token as its value, so a
+# value with spaces in it stays one passthrough item and never becomes a file name.
+BOOLEAN_FLAGS = frozenset(
+    {"--scan", "--mutate-all", "--no-coverage", "--changed", "--since-last-run", "--use-existing-coverage",
+     "--reuse-coverage", "--verbose", "-h", "--help"}
+)
+
+
+def split_argv(argv: list[str], default: str | None = DEFAULT_MUTATOR) -> tuple[str | None, list[str], list[str]]:
+    """(mutator, files, passthrough flags) from the command line, with every flag's value kept attached."""
+    mutator = default
+    files: list[str] = []
+    passthrough: list[str] = []
+    pending: list[str] = []
+    tokens = iter(argv)
+    for token in tokens:
+        if pending:
+            pending.append(token)
+            passthrough.extend(pending)
+            pending = []
+        elif token == "--mutator":
+            mutator = next(tokens, default)
+        elif token == "--":
+            files.extend(tokens)
+        elif token in BOOLEAN_FLAGS or not token.startswith("-"):
+            (passthrough if token.startswith("-") else files).append(token)
+        else:
+            pending = [token]  # an unknown flag: its value (the next token, if any) belongs to it
+    passthrough.extend(pending)  # a trailing flag with no value is passed through as it is
+    return mutator, files, passthrough
+
+
 def main(
     argv: list[str] | None = None,
     probe: Callable[[str], bool] | None = None,
@@ -341,26 +375,23 @@ def main(
     if argv and ("-h" in argv or "--help" in argv):
         print(HELP, end="")
         return 0
-    parser = argparse.ArgumentParser(add_help=False)
-    parser.add_argument("--mutator", default=None)
-    parser.add_argument("files", nargs="*")
-    args, passthrough = parser.parse_known_args(argv)
-    if args.mutator is None:
-        args.mutator = default_mutator(Path(__file__).resolve().parents[1], probe=probe)
-        if args.mutator is None:
+    mutator, files, passthrough = split_argv(list(argv or ()), default=None)
+    if mutator is None:
+        mutator = default_mutator(Path(__file__).resolve().parents[1], probe=probe)
+        if mutator is None:
             printer = out or print
             printer(
                 "No working mutator found in this tree or the main repository; "
                 f"see {NO_TOOL_NOTE} for how to set it up.\n"
             )
             return 2
-    if not args.files:
+    if not files:
         print(HELP, end="")
         return 2
     return run_files(
-        args.files,
+        files,
         passthrough,
-        args.mutator,
+        mutator,
         out=out or print,
         terminal=sys.stdout.isatty(),
         spawn=spawn,

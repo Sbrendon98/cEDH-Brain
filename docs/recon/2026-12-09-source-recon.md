@@ -359,3 +359,47 @@ Play rates agree within 0.2 points. Win-rate deltas near 0 for the 97% combos ag
 
 The owner's Archidekt Kinnan deck, `deck_ratings.py`: 38 s with one added cached Spellbook request (23 combos in the deck, 3 one card away). Deck-versus-deck was exercised by tests with fakes only; no live Spellbook run was made for it.
 Gates: crapper worst CC 9, dryer none, every mutant killed on each new or changed file by its implementer.
+
+## Plan 7 live run (2026-12-11)
+
+`scripts/serve.py` on the real snapshot (`data/topdeck/snapshot.jsonl.gz`, 13,801 tournaments, 2025-12-10 to
+2026-12-10) at `http://127.0.0.1:8791`, driven with Playwright/Chromium. Screenshots: `docs/recon/plan7-1*.png`
+through `plan7-12*.png`. The browser made no request to any other host; the page console and `pageerror` stayed
+empty for the whole run.
+
+Flow and timings (measured in the driving scripts):
+
+| Step | Time | Notes |
+|---|---|---|
+| Paste the Archidekt link, show statistics (warm card/combo caches) | 1.0 s | first import of the session, cold, took about 25 s of which the Archidekt fetch and Scryfall look-ups for the deck's cards |
+| Open a card's detail panel | 0.07 s | Sol Ring: play rate 98.5% (counted, 3407 of 3458 decks), win rates 21.9% with / 25.1% without, each with its sample size and interval |
+| Save the preview as the owner's deck | 0.28 s | saved as `artifact-kinnan-3`, version 1 |
+| Load a pasted Thrasios / Tymna pair list as a preview | 22.75 s | field 1464 decks in the window; the pair's first Spellbook request |
+| Edit screen: add Sol Talisman, remove Arcane Signet, save version 2 | ~2 s | the draft showed "101 cards; a Commander deck has 100" as a live warning, applied and labelled not legal until saved; the saved version recorded legal |
+| Apply suggestion s0001 (Mana Confluence → Rhystic Study, made by the library as `builder`) | a few seconds | became version 3, note "applies suggestion s0001"; the suggestions screen showed "Applied as version 3" |
+| Dismiss suggestion s0002 (pure cut of Ancient Tomb, `judge`) with a note | < 1 s | deck unchanged; the row shows the dismissal note |
+| Revert to version 1 | < 1 s | became version 4 "returns to version 1"; the version list shows each version's added/removed cards and legality |
+| Package screen (Kinnan, include Sol Ring) | 0.7 s cached | **equals `package_analysis.py --json` for the same filter exactly**: 3407 of 3458 decks, share 98.5%, win rate 21.9% (3351 of 15300, 1531 players) against the rest 25.1% (57 of 227, 32 players) |
+| Threat screen (Kinnan; Kraum/Tymna; Thrasios/Tymna; Tayam) | the slowest first pass of the run (part of a 6.4-minute block with the package and compare first passes) | four tabs as designed |
+| Compare the saved Kinnan deck against a pasted pair list | 0.3 s cached | second deck read-only with "make an editable copy"; the copy became its own saved deck |
+| Window filter 180 → 365 days | 48.7 s | recomputed the deck analysis over all 13,801 tournaments; the bar and the field changed together (field 6857 decks, 30561 games, 2417 players) |
+
+Requests made: three Archidekt imports of the owner's deck (read only; the deck stays Unlisted), a handful of
+Scryfall card fetches through the polite cached path (most of the deck's cards were already cached from earlier
+plans' runs), one Commander Spellbook request for the pair deck's combos and the threat screen's pod requests
+(the Kinnan ones were cached from plan 6's run). No TopDeck requests.
+
+Problems found by the live run and what was done:
+
+1. **A card panel gave a misleading "n/a" reason.** Opening the commander itself as a card said "n/a (no field
+   decks for this commander in the window)" although the field has 3458 decks — the reason text was hard-coded
+   for every missing usage row. Fixed: a card with no row in a non-empty field now says the commanders have no
+   card row of their own; the empty-field reason is kept for an empty field (commit
+   "Say when a card has no usage row…", with a pinning test).
+2. **One import of the same Archidekt deck appeared to differ.** The import at 18:18 seemed to lack Banishing
+   Knack (99 rows, no such text on the edit screen) while two later imports of the same deck contain it (99
+   cards). Unexplained; possibly an Archidekt response difference between fetches. Worth watching, not acted on.
+3. The live run created several deck ids while its driving script was being debugged; the extra saved decks
+   (`artifact-kinnan-1`, `artifact-kinnan-2`) and their suggestion folders were deleted again. What remains is
+   `artifact-kinnan-3` (four versions, three suggestions in their lifecycle states) and the "Pair sample"
+   editable copy made from the comparison screen.
