@@ -36,7 +36,7 @@ class Spread:
     upper: float | None  # the 75th percentile of the decks
     decks: int
     deck: float | None  # this deck's own value; None where the deck has no such value
-    position: str | None  # "above", "inside" or "below" the middle half; None without a deck value or a spread
+    position: str | None  # "above", "inside" or "below" the middle half; None without a deck value or fewer than two decks
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,8 @@ def _spread(label: str, values: list[float], own: float | None) -> Spread:
         return Spread(label, None, None, None, 0, own, None)
     ordered = sorted(values)
     lower, upper = _quantile(ordered, 0.25), _quantile(ordered, 0.75)
-    return Spread(label, sum(ordered) / len(ordered), lower, upper, len(ordered), own, _position(own, lower, upper))
+    position = _position(own, lower, upper) if len(ordered) > 1 else None  # one deck's middle half says nothing
+    return Spread(label, sum(ordered) / len(ordered), lower, upper, len(ordered), own, position)
 
 
 def _curve_label(value: int) -> str:

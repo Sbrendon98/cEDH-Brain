@@ -241,3 +241,11 @@ def test_an_owner_deck_with_unresolved_cards_has_no_positions_and_names_them():
     assert result.own_missing == ("Mystery Card",)
     assert result.rows
     assert all(row.position is None for row in result.rows)
+
+
+def test_a_spread_of_one_deck_gives_no_position():
+    field = field_of(field_entry("t0", [SOL_RING], 30))
+
+    row = rows_by_label(field_composition(field, deck_with_lands(40), library_of()))["Lands"]
+
+    assert (row.decks, row.mean, row.deck, row.position) == (1, 30, 40, None)
