@@ -104,3 +104,132 @@ def summarize(field: CommanderField) -> FieldSummary:
         cut_rate=cuts / known if known else None,
         conversion=conversion_figure(cut),
     )
+
+
+# --- the dashboard's commander summary: the field figures of one commander set plus its meta share ---
+
+from typing import Iterable  # noqa: E402
+
+from cedh_brain.commanders import commander_names  # noqa: E402
+from cedh_brain.field.field import DEFAULT_WINDOW_DAYS, build_field, windowed  # noqa: E402
+from cedh_brain.field.presentation import day_text, round_value  # noqa: E402
+from cedh_brain.fieldstats import commander_entries, deck_entries  # noqa: E402
+from cedh_brain.snapshot import Snapshot  # noqa: E402
+
+NO_SUBMITTED_DECKS = "no deck lists in the window"
+
+
+@dataclass(frozen=True)
+class MetaShare:
+    """Entries of exactly this commander set over the entries with a submitted deck, in the same window.
+
+    The definition is fieldstats': a submitted deck is any standings row naming its commanders; the share is
+    None only when no deck was submitted at all.
+    """
+
+    matching: int
+    submitted: int
+    basis: str = "counted"
+
+    @property
+    def share(self) -> float | None:
+        return self.matching / self.submitted if self.submitted else None
+
+    @property
+    def reason(self) -> str | None:
+        return None if self.submitted else NO_SUBMITTED_DECKS
+
+
+def meta_share(window: Snapshot, commanders: Iterable[str]) -> MetaShare:
+    """The meta share of a commander set inside an already-windowed snapshot."""
+    return MetaShare(len(commander_entries(window, commanders)), len(deck_entries(window)))
+
+
+def figure_dict(figure: Figure) -> dict:
+    """One Figure as plain data: four-significant-figure values, the raw counts it stands on."""
+    return {
+        "value": round_value(figure.value),
+        "low": round_value(figure.low),
+        "high": round_value(figure.high),
+        "numerator": round_value(figure.numerator),
+        "denominator": round_value(figure.denominator),
+        "players": figure.players,
+    }
+
+
+@dataclass(frozen=True)
+class CommanderSummary:
+    """The field summary of one commander set with its meta share; what the page's commander row shows."""
+
+    commanders: tuple[str, ...]
+    decks: int
+    players: int
+    games: int
+    win: Figure
+    conversion: Figure
+    cut_entries: int
+    cuts: int
+    expected_cuts: float
+    cut_rate: float | None
+    share: MetaShare
+    span: tuple[int, int] | None
+    window_days: int | None
+    min_players: int | None
+    basis: str = BASIS
+
+    def to_dict(self) -> dict:
+        return {
+            "commanders": list(self.commanders),
+            "decks": self.decks,
+            "players": self.players,
+            "games": self.games,
+            "win": figure_dict(self.win),
+            "conversion": figure_dict(self.conversion),
+            "cut_entries": self.cut_entries,
+            "cuts": self.cuts,
+            "expected_cuts": round_value(self.expected_cuts),
+            "cut_rate": round_value(self.cut_rate),
+            "meta_share": {
+                "share": round_value(self.share.share),
+                "matching": self.share.matching,
+                "submitted": self.share.submitted,
+                "reason": self.share.reason,
+            },
+            "span": None if self.span is None else [day_text(self.span[0]), day_text(self.span[1])],
+            "window_days": self.window_days,
+            "min_players": self.min_players,
+            "basis": self.basis,
+        }
+
+
+def summarize_commanders(
+    snapshot: Snapshot,
+    commanders: Iterable[str],
+    *,
+    since_days: int | None = DEFAULT_WINDOW_DAYS,
+    min_players: int | None = None,
+) -> CommanderSummary:
+    """The dashboard's commander figures: the field summary of the set plus its meta share, under the same filters.
+
+    The field counts complete decks; the meta share follows fieldstats' definition over every standings row that
+    names its commanders.
+    """
+    window = windowed(snapshot, since_days, min_players)
+    field = build_field(window, commanders, since_days=None, min_players=None)
+    summary = summarize(field)
+    return CommanderSummary(
+        field.commanders,
+        summary.decks,
+        summary.players,
+        summary.games,
+        summary.win,
+        summary.conversion,
+        summary.cut_entries,
+        summary.cuts,
+        summary.expected_cuts,
+        summary.cut_rate,
+        meta_share(window, commanders),
+        field.snapshot_span,
+        window_days=since_days,
+        min_players=min_players,
+    )
