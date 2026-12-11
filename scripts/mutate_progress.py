@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Progress-bar wrapper around the mutator.
+
+Runs `.tools/mutator/mutator` on the given files, shows one in-place
+progress line (or throttled lines when output is not a terminal), lists
+survivors with their line numbers, and exits with the tool's own exit code.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import threading
+import time
+from typing import Callable
+
+SCAN_LINE = re.compile(r"^Scan: (\d+) mutation sites in ")
+SITE_LINE = re.compile(r"^(KILLED|SURVIVED|UNCOVERED|TIMEOUT)\s+(\S+):(\d+)\s+(.*)$")
+MUTANT_START = re.compile(r"^(\S+):(\d+)\s+(.+)$")
+SKIPPED_LINE = re.compile(r"^Skipped (\S+):(\d+) .*source bytes moved")
+
+HELP = """usage: mutate_progress.py [--mutator PATH] [--mutator flags...] FILE [FILE ...]
+
+Run the mutation-testing tool on the given files with a progress bar.
+The total number of mutation sites comes from `mutator --scan FILE`.
+Every other flag is passed through to the mutator unchanged.
+
+  --mutator PATH   mutator launcher to run (default: .tools/mutator/mutator)
+  -h, --help       show this help and exit
+
+Exit codes are the mutator's own: 0 all killed, 2 baseline failed,
+3 a mutant survived.
+"""
+
+DEFAULT_MUTATOR = ".tools/mutator/mutator"
+
+
+def fmt_elapsed(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 60:
+        return f"{seconds}s"
+    return f"{seconds // 60}m{seconds % 60}s"
+
+
+def render(
+    done: int,
+    total: int | None,
+    killed: int,
+    survived: int,
+    elapsed: float,
+    reason: str | None = None,
+    width: int = 10,
+) -> str:
+    counts = f"killed {killed}, survived {survived}"
+    tail = f"elapsed {fmt_elapsed(elapsed)}"
+    if total is None:
+        bar = "-" * width
+        return f"[{bar}]  --  {done}/?  {counts}  {tail}" + (f"  ({reason})" if reason else "")
+    percent = min(100, round(done * 100 / total)) if total else 100
+    filled = round(percent * width / 100)
+    bar = "#" * filled + "-" * (width - filled)
+    return f"[{bar}] {percent:3d}% {done:>3}/{total}  {counts}  {tail}"
+
+
+def scan_total_from_text(text: str) -> int | None:
+    match = SCAN_LINE.search(text)
+    return int(match.group(1)) if match else None
+
+
+class Counter:
+    """Mutable tallies for one file's run."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.started = 0
+        self.finished = 0
+        self.killed = 0
+        self.survived = 0
+        self.survivor_lines: list[str] = []
+        self.last_note = ""
+
+    def snapshot(self) -> tuple[int, int, int, int]:
+        with self.lock:
+            return self.started, self.finished, self.killed, self.survived
+
+
+def _real_spawn(
+    cmd: list[str], on_stdout: Callable[[str], None], on_stderr: Callable[[str], None]
+) -> int:
+    """Run cmd, pump its lines to the callbacks, return its exit code."""
+
+    process = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1
+    )
+
+    def pump(stream, callback: Callable[[str], None]) -> None:
+        assert stream is not None
+        for line in stream:
+            callback(line.rstrip("\n"))
+        stream.close()
+
+    threads = [
+        threading.Thread(target=pump, args=(process.stdout, on_stdout)),
+        threading.Thread(target=pump, args=(process.stderr, on_stderr)),
+    ]
+    for thread in threads:
+        thread.start()
+    code = process.wait()
+    for thread in threads:
+        thread.join()
+    return code
+
+
+def run_files(
+    files: list[str],
+    passthrough: list[str],
+    mutator: str,
+    out: Callable[[str], None],
+    terminal: bool,
+    spawn: Callable | None = None,
+    scan_results: dict | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    min_terminal_interval: float = 0.25,
+    min_nonterminal_interval: float = 10.0,
+) -> int:
+    """Run the mutator on each file and report progress. Returns its exit code."""
+
+    spawn = spawn or _real_spawn
+    scan_results = scan_results or {}
+    min_interval = min_terminal_interval if terminal else min_nonterminal_interval
+    newline = "\r" if terminal else "\n"
+    overall_killed = overall_survived = overall_done = 0
+    overall_total = 0
+    overall_known = True
+    exit_codes: list[int] = []
+    final_survivors: list[str] = []
+
+    for path in files:
+        if path in scan_results:
+            total, reason = scan_results[path]
+        else:
+            total, reason = _scan_total(mutator, path, spawn)
+        counter = Counter()
+        start = clock()
+        last_emit = [start]
+        done_at_end = [0, 0]  # killed, survived
+
+        def emit(final: bool) -> None:
+            now = clock()
+            if not final and now - last_emit[0] < min_interval:
+                return
+            last_emit[0] = now
+            started, finished, killed, survived = counter.snapshot()
+            shown = max(started, finished)
+            line = render(shown, total, killed, survived, now - start, reason=reason)
+            out(line + newline)
+            flush = getattr(out, "flush", None)
+            if flush:
+                flush()
+
+        def on_stdout(line: str) -> None:
+            match = SITE_LINE.match(line)
+            if not match:
+                return
+            label, _file, _line_number, description = match.groups()
+            with counter.lock:
+                counter.finished += 1
+                if label == "KILLED":
+                    counter.killed += 1
+                elif label == "SURVIVED":
+                    counter.survived += 1
+                counter.last_note = f"{label.lower()} {description}"
+            if label == "SURVIVED":
+                survivor = f"SURVIVED {_file}:{_line_number} {description}"
+                with counter.lock:
+                    counter.survivor_lines.append(survivor)
+                out(survivor + "\n")
+                flush = getattr(out, "flush", None)
+                if flush:
+                    flush()
+            emit(final=False)
+
+        def on_stderr(line: str) -> None:
+            if SKIPPED_LINE.match(line):
+                with counter.lock:
+                    counter.started += 1
+                    counter.finished += 1
+                    counter.survived += 1
+                return
+            if MUTANT_START.match(line):
+                with counter.lock:
+                    counter.started += 1
+                    counter.last_note = line
+                emit(final=False)
+
+        code = spawn([mutator, *passthrough, "--verbose", path], on_stdout, on_stderr)
+        exit_codes.append(code)
+        started, finished, killed, survived = counter.snapshot()
+        finished = max(started, finished)
+        done_at_end[0], done_at_end[1] = killed, survived
+        overall_killed += killed
+        overall_survived += survived
+        overall_done += finished
+        if total is None:
+            overall_known = False
+            out(
+                render(
+                    finished, None, killed, survived, clock() - start, reason=reason
+                )
+                + f"  {path}  exit {code}\n"
+            )
+        else:
+            overall_total += total
+            out(
+                render(finished, total, killed, survived, clock() - start, reason=reason)
+                + f"  {path}  exit {code}\n"
+            )
+        final_survivors.extend(counter.survivor_lines)
+
+    if final_survivors:
+        out("Survivors:\n")
+        for survivor in final_survivors:
+            out(survivor + "\n")
+    if len(files) > 1:
+        reason = None if overall_known else "a scan produced no site count"
+        out(
+            render(
+                overall_done,
+                overall_total if overall_known else None,
+                overall_killed,
+                overall_survived,
+                0,
+                reason=reason,
+            )
+            + "  overall\n"
+        )
+    if any(code == 2 for code in exit_codes):
+        return 2
+    if any(code == 3 for code in exit_codes):
+        return 3
+    return 0 if exit_codes else 2
+
+
+def _scan_total(mutator: str, path: str, spawn: Callable) -> tuple[int | None, str | None]:
+    collected: list[str] = []
+    try:
+        code = spawn([mutator, "--scan", path], collected.append, lambda line: None)
+    except OSError as exc:
+        return None, f"scan could not run: {exc}"
+    if code != 0:
+        return None, f"scan exited {code}"
+    total = scan_total_from_text("\n".join(collected))
+    if total is None:
+        return None, "scan produced no site count"
+    return total, None
+
+
+def main(argv: list[str] | None = None) -> int:
+    if argv and ("-h" in argv or "--help" in argv):
+        print(HELP, end="")
+        return 0
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--mutator", default=DEFAULT_MUTATOR)
+    parser.add_argument("files", nargs="*")
+    args, passthrough = parser.parse_known_args(argv)
+    if not args.files:
+        print(HELP, end="")
+        return 2
+    return run_files(
+        args.files,
+        passthrough,
+        args.mutator,
+        out=print,
+        terminal=sys.stdout.isatty(),
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
