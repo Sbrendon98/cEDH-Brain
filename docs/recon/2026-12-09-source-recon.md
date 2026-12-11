@@ -359,3 +359,10 @@ Play rates agree within 0.2 points. Win-rate deltas near 0 for the 97% combos ag
 
 The owner's Archidekt Kinnan deck, `deck_ratings.py`: 38 s with one added cached Spellbook request (23 combos in the deck, 3 one card away). Deck-versus-deck was exercised by tests with fakes only; no live Spellbook run was made for it.
 Gates: crapper worst CC 9, dryer none, every mutant killed on each new or changed file by its implementer.
+
+## Plan 6b lab results (in progress, status 2026-12-11)
+- Committed on plan-6b-lab: 039bbb4 task 1 simulator (crapper worst CC 8, dryer clean, mutator 93/93 killed); 249f8c2 task 3 charts (crapper worst CC 9, dryer clean); c74e8cd task 4 chart demo; 1f19496 task 2 calibrate module + script + tests (suite green; mutator needs a rerun: the power table gained a second scenario after its 98/98 run).
+- In progress: chart mutators (.metrics/runmut.sh; ticks has 3 survivors at ticks.py:19,41 to fix; svg and data running); then calibrate mutator rerun.
+- Planned before the final calibration run: a skill-spread-0 variant in the few-player table, and a population-size power table (with 11 other cards a +3 effect at 240 decks is found 15% of runs, with 100 other cards 0%: in a large all-null field the estimated spread is 0, so a lone effect is pulled to the average). Both change calibrate.py, so both need mutator reruns.
+- The full calibration ran once (8m9s): lowest interval coverage 0.911 (20 players, no skill spread, below nominal but above the 90% finding line); shrinkage hurts at 100-199 decks (RMSE 2.19 vs 2.03 points) because a real +6 card is pulled ~4.7 points toward the mean; rating false discovery 0.4%-5.5% by scenario; card-pair false confirmations 0.3%-1.0% of runs; power at +3 points/240 decks 16% without clustering, 3% with strong clustering. The output file was lost in a restart, so the run is repeated after the code settles and the final numbers land here.
+- Merge order agreed with the owner: tasks 1-3 to master when green and gated, then calibration and these notes as a follow-up merge.
