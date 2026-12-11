@@ -475,3 +475,29 @@ def test_the_summary_matches_the_field_summary_for_the_same_filters(api, running
         running.workspace.snapshot(), tuple(sorted(commander_set(KINNAN))), since_days=None
     ).to_dict()
     assert data["commander"] == reference
+
+
+def test_the_summary_reports_the_evidence_word_of_the_deck_package(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}")
+    assert status == 200
+    assert data["deck"]["evidence"] == "solid"
+
+
+def test_the_summary_carries_the_commanders_best_lists_and_one_opens_as_a_preview(api):
+    deck_id = save(api)
+    status, data = api.get(f"/api/analysis/summary?deck={deck_id}&all_time")
+    assert status == 200
+    lists = data["best_lists"]
+    assert lists and lists[0]["player"] and lists[0]["record"]
+    assert lists[0]["commanders"] == [KINNAN]
+    top = lists[0]
+    status, entry = api.get(f"/api/decks/entry?tid={top['tid']}&player={top['player_id']}")
+    assert status == 200 and entry["token"] and entry["deck"]["commanders"]
+    status, stats = api.get(f"/api/analysis/stats?deck=preview:{entry['token']}")
+    assert status == 200 and stats["provenance"]["deck"]["commander"] == KINNAN
+
+
+def test_an_unknown_tournament_entry_is_404(api):
+    status, data = api.get("/api/decks/entry?tid=nope&player=nope")
+    assert status == 404

@@ -11,20 +11,21 @@ from typing import Any, Callable
 
 from cedh_brain.cards.store import CardData, CardDataError, CardStore
 from cedh_brain.commanders import commander_label, commander_names, commander_set
-from cedh_brain.deck import Deck
+from cedh_brain.deck import CardEntry, Deck
 from cedh_brain.deckstats.report import deck_report_of
 from cedh_brain.field.deck_combos import deck_combos, deck_combos_dict, load_deck_combos
 from cedh_brain.field.deck_compare import compare_decks, resolve_deck
 from cedh_brain.field.field import build_field, normalise_cards, windowed
 from cedh_brain.field.package_report import package_report
 from cedh_brain.field.presentation import COMBO_CREDIT, TOP_DECK_CREDIT, day_text
+from cedh_brain.field.results import best_lists
 from cedh_brain.field.ratings import card_stats
 from cedh_brain.field.rating_report import NO_RATINGS, rating_report_of, rating_row_dict
 from cedh_brain.field.summary import summarize_commanders
 from cedh_brain.field.threat import MAX_COMMANDERS, threat_analysis
 from cedh_brain.importers.spellbook import ImportFailed
 from cedh_brain.snapshot import Snapshot
-from cedh_brain.workspace.errors import bad_input, data_source_failed, unloadable
+from cedh_brain.workspace.errors import bad_input, data_source_failed, not_found, unloadable
 from cedh_brain.workspace.refs import Filters
 
 SMALL_SAMPLE = NO_RATINGS  # below this many decks in a field, every rate is an estimate on a small sample
@@ -368,7 +369,24 @@ def summary_payload(
             "reading": versus.get("reading"),
         },
         "commander_cards": [card_dict(cards.get(name), name) for name in commanders],
+        "best_lists": [item.to_dict() for item in best_lists(
+            snapshot, commanders, since_days=filters.since_days, min_players=filters.min_players
+        )],
     }
+
+
+def entry_deck(snapshot: Snapshot, tid: str, player_id: str) -> Deck:
+    """One tournament standing's deck, with the quantities and basics the list itself holds."""
+    for tournament in snapshot.tournaments():
+        if tournament.tid != tid:
+            continue
+        for standing in tournament.standings:
+            if standing.player_id == player_id:
+                return Deck(
+                    tuple(CardEntry(name, 1, "commander") for name in standing.commanders),
+                    tuple(CardEntry(name, count, "main") for name, _, count in standing.cards or ()),
+                )
+    raise not_found("tournament entry", f"{tid}/{player_id}")
 
 def compare_payload(
     first: Deck,

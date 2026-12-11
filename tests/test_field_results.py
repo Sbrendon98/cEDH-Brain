@@ -1,7 +1,7 @@
 import dataclasses
 
 from cedh_brain.field.results import BEST_RESULTS_LIMIT, best_results
-from tests.helpers_field import entry, field_of
+from tests.helpers_field import entry, field_of, KINNAN
 
 
 def cut_entry(i, *, wins=3, size=16, name="Event", cut=True, cards=frozenset({"A"}), record=True):
@@ -53,3 +53,65 @@ def test_each_result_carries_the_tournament_player_size_and_record():
     assert (result.tournament_name, result.tournament_size, result.player_name) == ("Event X", 40, "Player 0")
     assert (result.wins, result.draws, result.losses) == (2, 0, 3)
     assert result.started_at is not None
+
+
+# --- the commander's best tournament lists, with quantities kept for compare ---
+
+from cedh_brain.snapshot import Standing, Tournament
+from cedh_brain.field.results import best_lists
+from tests.helpers_field import NOW
+
+OTHER = "Some Other Commander"
+
+
+def _deck(commanders, player, tid, wins, size, cards=(("Sol Ring", None, 1), ("Mana Vault", None, 1))):
+    holding = tuple(cards) + tuple(("Forest", None, 1) for _ in range(99 - sum(count for _, _, count in cards)))
+    fillers = tuple(Standing(f"filler {n}", f"id-fill-{tid}-{n}", 1, 0, 2, (), None) for n in range(size - 1))
+    return Tournament(tid, f"T {tid}", NOW, None, (
+        Standing(player, f"id-{player}", wins, 0, 5 - wins if wins is not None else None, tuple(commanders), holding),
+    ) + fillers, frozenset())
+
+
+def test_best_lists_order_by_tournament_size_then_wins():
+    from pathlib import Path as _P
+    from cedh_brain.snapshot import Snapshot
+    from pathlib import Path
+    snapshot = Snapshot(Path("unused"), [
+        _deck([KINNAN], "ana", "t1", 5, 60),
+        _deck([KINNAN], "bob", "t2", 5, 100),
+        _deck([KINNAN], "cat", "t3", 4, 100),
+    ])
+    lists = best_lists(snapshot, [KINNAN], since_days=None)
+    assert [item.player_name for item in lists] == ["bob", "cat", "ana"]  # larger tournaments first, then more wins
+    assert lists[0].tournament_size == 100
+
+
+def test_best_lists_keep_quantities_and_commanders_and_limit():
+    from cedh_brain.snapshot import Snapshot
+    from pathlib import Path
+    snapshot = Snapshot(Path("unused"), [
+        _deck([KINNAN], "ana", "t1", 5, 60, cards=(("Sol Ring", None, 1), ("Mana Vault", None, 2))),
+        _deck([OTHER], "zoe", "t4", 5, 200),
+    ])
+    lists = best_lists(snapshot, [KINNAN], since_days=None, limit=1)
+    assert len(lists) == 1, lists
+    top = lists[0]
+    assert top.commanders == (KINNAN,)
+    assert ("Mana Vault", 2) in top.cards
+    text = top.source_text()
+    assert text.startswith("// Commander\n1 Kinnan, Bonder Prodigy\n// Main\n")
+    assert "2 Mana Vault" in text
+
+
+def test_a_standing_without_a_full_deck_is_not_listed_and_unknown_records_come_last():
+    from cedh_brain.snapshot import Snapshot, Standing
+    from pathlib import Path
+    snapshot = Snapshot(Path("unused"), [
+        _deck([KINNAN], "ana", "t1", 5, 60),
+        Tournament("t2", "T t2", NOW, None, (
+            Standing("incomplete", "id-incomplete", 5, 0, 0, (KINNAN,), (("Sol Ring", None, 1),)),
+        ), frozenset()),
+        _deck([KINNAN], "dan", "t3", None, 60),
+    ])
+    lists = best_lists(snapshot, [KINNAN], since_days=None)
+    assert [item.player_name for item in lists] == ["ana", "dan"]
